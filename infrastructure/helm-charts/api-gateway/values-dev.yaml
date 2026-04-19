@@ -1,0 +1,33 @@
+# api-gateway — Dev values
+replicaCount: 1
+
+image:
+  repository: ""  # Override in CI: <account>.dkr.ecr.<region>.amazonaws.com/self-healing/api-gateway
+  tag: "dev-latest"
+
+autoscaling:
+  enabled: false
+
+podDisruptionBudget:
+  enabled: false
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+ingress:
+  enabled: false
+
+env:
+  ENVIRONMENT: "dev"
+  LOG_LEVEL: "DEBUG"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka.self-healing.svc.cluster.local:9092"
+  POSTGRES_HOST: "postgresql.self-healing.svc.cluster.local"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "self_healing"
+  REDIS_HOST: "redis.self-healing.svc.cluster.local"
+  REDIS_PORT: "6379"

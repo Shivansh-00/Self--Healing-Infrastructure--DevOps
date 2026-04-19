@@ -1,0 +1,467 @@
+# =============================================================================
+# PrometheusRule — Service-Level Alerts
+# Covers: HTTP error rates, latency SLOs, throughput, health for all 6 services
+# =============================================================================
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: service-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: self-healing-infra
+    release: self-healing-monitoring
+    prometheus: self-healing
+    role: alert-rules
+spec:
+  groups:
+    # =========================================================================
+    # API Gateway Alerts
+    # =========================================================================
+    - name: api-gateway.alerts
+      interval: 30s
+      rules:
+        - alert: APIGatewayHighErrorRate
+          expr: |
+            (
+              sum(rate(http_requests_total{service="api-gateway", status=~"5.."}[5m]))
+              /
+              sum(rate(http_requests_total{service="api-gateway"}[5m]))
+            ) * 100 > 1
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+            service: api-gateway
+            category: availability
+          annotations:
+            summary: "API Gateway error rate is {{ printf \"%.2f\" $value }}%"
+            description: "API Gateway 5xx error rate exceeded 1% for 5 minutes. SLO breach imminent."
+            runbook_url: "https://docs.self-healing-infra.io/runbooks/api-gateway-errors"
+
+        - alert: APIGatewayHighLatencyP99
+          expr: |
+            histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket{service="api-gateway"}[5m])) by (le)) > 2.0
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+            service: api-gateway
+            category: performance
+          annotations:
+            summary: "API Gateway P99 latency is {{ printf \"%.2f\" $value }}s"
+            description: "API Gateway P99 response time exceeded 2s SLO threshold."
+
+        - alert: APIGatewayHighLatencyP50
+          expr: |
+            histogram_quantile(0.50, sum(rate(http_request_duration_seconds_bucket{service="api-gateway"}[5m])) by (le)) > 0.5
+          for: 10m
+          labels:
+            severity: warning
+            team: platform
+            service: api-gateway
+            category: performance
+          annotations:
+            summary: "API Gateway P50 latency is {{ printf \"%.2f\" $value }}s"
+            description: "Median response time degradation detected."
+
+        - alert: APIGatewayDown
+          expr: |
+            up{job="api-gateway"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            team: platform
+            service: api-gateway
+            category: availability
+          annotations:
+            summary: "API Gateway instance {{ $labels.instance }} is down"
+
+        - alert: APIGatewayRateLimitTriggered
+          expr: |
+            sum(rate(http_requests_total{service="api-gateway", status="429"}[5m])) > 10
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+            service: api-gateway
+            category: traffic
+          annotations:
+            summary: "High rate of 429 responses from API Gateway"
+            description: "{{ printf \"%.0f\" $value }} rate-limited requests/sec over 5 minutes."
+
+    # =========================================================================
+    # Metrics Collector Alerts
+    # =========================================================================
+    - name: metrics-collector.alerts
+      interval: 30s
+      rules:
+        - alert: MetricsCollectorHighErrorRate
+          expr: |
+            (
+              sum(rate(http_requests_total{service="metrics-collector", status=~"5.."}[5m]))
+              /
+              sum(rate(http_requests_total{service="metrics-collector"}[5m]))
+            ) * 100 > 1
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+            service: metrics-collector
+            category: availability
+          annotations:
+            summary: "Metrics Collector error rate is {{ printf \"%.2f\" $value }}%"
+
+        - alert: MetricsCollectorIngestionLag
+          expr: |
+            rate(metrics_collector_ingestion_total[5m]) == 0
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+            service: metrics-collector
+            category: data-pipeline
+          annotations:
+            summary: "Metrics Collector stopped ingesting metrics"
+            description: "No new metrics have been ingested for 5 minutes."
+
+        - alert: MetricsCollectorKafkaProduceErrors
+          expr: |
+            rate(kafka_producer_errors_total{service="metrics-collector"}[5m]) > 0
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+            service: metrics-collector
+            category: data-pipeline
+          annotations:
+            summary: "Metrics Collector Kafka produce errors detected"
+            description: "Failures writing to metrics.raw topic."
+
+        - alert: MetricsCollectorDown
+          expr: |
+            up{job="metrics-collector"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            team: platform
+            service: metrics-collector
+            category: availability
+          annotations:
+            summary: "Metrics Collector instance {{ $labels.instance }} is down"
+
+    # =========================================================================
+    # Anomaly Detector Alerts
+    # =========================================================================
+    - name: anomaly-detector.alerts
+      interval: 30s
+      rules:
+        - alert: AnomalyDetectorHighErrorRate
+          expr: |
+            (
+              sum(rate(http_requests_total{service="anomaly-detector", status=~"5.."}[5m]))
+              /
+              sum(rate(http_requests_total{service="anomaly-detector"}[5m]))
+            ) * 100 > 1
+          for: 5m
+          labels:
+            severity: critical
+            team: ml
+            service: anomaly-detector
+            category: availability
+          annotations:
+            summary: "Anomaly Detector error rate is {{ printf \"%.2f\" $value }}%"
+
+        - alert: AnomalyDetectorHighLatency
+          expr: |
+            histogram_quantile(0.99, sum(rate(anomaly_detection_duration_seconds_bucket[5m])) by (le)) > 30
+          for: 5m
+          labels:
+            severity: critical
+            team: ml
+            service: anomaly-detector
+            category: performance
+          annotations:
+            summary: "Anomaly detection P99 latency is {{ printf \"%.1f\" $value }}s, exceeding 30s SLO"
+            runbook_url: "https://docs.self-healing-infra.io/runbooks/anomaly-detector-latency"
+
+        - alert: AnomalyDetectorHighFalsePositiveRate
+          expr: |
+            (
+              sum(rate(anomaly_false_positives_total[1h]))
+              /
+              sum(rate(anomaly_detections_total[1h]))
+            ) * 100 > 5
+          for: 30m
+          labels:
+            severity: warning
+            team: ml
+            service: anomaly-detector
+            category: accuracy
+          annotations:
+            summary: "Anomaly Detector false positive rate is {{ printf \"%.1f\" $value }}%, exceeding 5% SLO"
+            description: "Model may need retraining. Check for data drift."
+
+        - alert: AnomalyDetectorModelStale
+          expr: |
+            (time() - anomaly_model_last_trained_timestamp_seconds) > 86400
+          for: 1h
+          labels:
+            severity: warning
+            team: ml
+            service: anomaly-detector
+            category: ml-ops
+          annotations:
+            summary: "Anomaly detection model has not been retrained in >24h"
+
+        - alert: AnomalyDetectorDown
+          expr: |
+            up{job="anomaly-detector"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            team: ml
+            service: anomaly-detector
+            category: availability
+          annotations:
+            summary: "Anomaly Detector instance {{ $labels.instance }} is down"
+
+    # =========================================================================
+    # Healing Controller Alerts
+    # =========================================================================
+    - name: healing-controller.alerts
+      interval: 30s
+      rules:
+        - alert: HealingControllerHighErrorRate
+          expr: |
+            (
+              sum(rate(http_requests_total{service="healing-controller", status=~"5.."}[5m]))
+              /
+              sum(rate(http_requests_total{service="healing-controller"}[5m]))
+            ) * 100 > 1
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+            service: healing-controller
+            category: availability
+          annotations:
+            summary: "Healing Controller error rate is {{ printf \"%.2f\" $value }}%"
+
+        - alert: HealingControllerHighActionLatency
+          expr: |
+            histogram_quantile(0.99, sum(rate(healing_action_duration_seconds_bucket[5m])) by (le)) > 60
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+            service: healing-controller
+            category: performance
+          annotations:
+            summary: "Healing action P99 duration is {{ printf \"%.1f\" $value }}s, exceeding 60s SLO"
+            runbook_url: "https://docs.self-healing-infra.io/runbooks/healing-controller-latency"
+
+        - alert: HealingActionFailureRateHigh
+          expr: |
+            (
+              sum(rate(healing_actions_total{status="failed"}[15m]))
+              /
+              sum(rate(healing_actions_total[15m]))
+            ) * 100 > 20
+          for: 10m
+          labels:
+            severity: critical
+            team: platform
+            service: healing-controller
+            category: reliability
+          annotations:
+            summary: "Healing action failure rate is {{ printf \"%.1f\" $value }}%"
+            description: "More than 20% of healing actions are failing. Check RBAC permissions and target service health."
+
+        - alert: HealingControllerCircuitBreakerOpen
+          expr: |
+            healing_circuit_breaker_state{state="open"} == 1
+          for: 0m
+          labels:
+            severity: critical
+            team: platform
+            service: healing-controller
+            category: reliability
+          annotations:
+            summary: "Circuit breaker OPEN for {{ $labels.target_service }}"
+            description: "Healing actions are suspended for {{ $labels.target_service }} due to repeated failures."
+            runbook_url: "https://docs.self-healing-infra.io/runbooks/circuit-breaker-open"
+
+        - alert: HealingControllerDown
+          expr: |
+            up{job="healing-controller"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            team: platform
+            service: healing-controller
+            category: availability
+          annotations:
+            summary: "Healing Controller instance {{ $labels.instance }} is down"
+
+    # =========================================================================
+    # Notification Service Alerts
+    # =========================================================================
+    - name: notification-service.alerts
+      interval: 30s
+      rules:
+        - alert: NotificationServiceHighErrorRate
+          expr: |
+            (
+              sum(rate(http_requests_total{service="notification-service", status=~"5.."}[5m]))
+              /
+              sum(rate(http_requests_total{service="notification-service"}[5m]))
+            ) * 100 > 1
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+            service: notification-service
+            category: availability
+          annotations:
+            summary: "Notification Service error rate is {{ printf \"%.2f\" $value }}%"
+
+        - alert: NotificationDeliveryFailureRate
+          expr: |
+            (
+              sum(rate(notifications_delivery_total{status="failed"}[15m]))
+              /
+              sum(rate(notifications_delivery_total[15m]))
+            ) * 100 > 10
+          for: 10m
+          labels:
+            severity: critical
+            team: platform
+            service: notification-service
+            category: reliability
+          annotations:
+            summary: "Notification delivery failure rate is {{ printf \"%.1f\" $value }}%"
+            description: "More than 10% of notifications are failing to deliver. Check channel configurations."
+
+        - alert: NotificationQueueBacklog
+          expr: |
+            kafka_consumer_group_lag{group="notification-service", topic="notifications.outbound"} > 1000
+          for: 10m
+          labels:
+            severity: warning
+            team: platform
+            service: notification-service
+            category: backpressure
+          annotations:
+            summary: "Notification queue backlog: {{ $value }} messages"
+
+        - alert: NotificationServiceDown
+          expr: |
+            up{job="notification-service"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            team: platform
+            service: notification-service
+            category: availability
+          annotations:
+            summary: "Notification Service instance {{ $labels.instance }} is down"
+
+    # =========================================================================
+    # Cost Optimizer Alerts
+    # =========================================================================
+    - name: cost-optimizer.alerts
+      interval: 60s
+      rules:
+        - alert: CostOptimizerHighErrorRate
+          expr: |
+            (
+              sum(rate(http_requests_total{service="cost-optimizer", status=~"5.."}[5m]))
+              /
+              sum(rate(http_requests_total{service="cost-optimizer"}[5m]))
+            ) * 100 > 1
+          for: 5m
+          labels:
+            severity: warning
+            team: finops
+            service: cost-optimizer
+            category: availability
+          annotations:
+            summary: "Cost Optimizer error rate is {{ printf \"%.2f\" $value }}%"
+
+        - alert: CostSpikeDailyBudget
+          expr: |
+            cost_daily_spend_dollars > cost_daily_budget_dollars * 1.2
+          for: 30m
+          labels:
+            severity: critical
+            team: finops
+            service: cost-optimizer
+            category: cost
+          annotations:
+            summary: "Daily cloud spend exceeds 120% of budget"
+            description: "Current spend: ${{ printf \"%.2f\" $value }}. Budget threshold exceeded."
+
+        - alert: CostOptimizerRecommendationStale
+          expr: |
+            (time() - cost_last_recommendation_timestamp_seconds) > 3600
+          for: 1h
+          labels:
+            severity: warning
+            team: finops
+            service: cost-optimizer
+            category: staleness
+          annotations:
+            summary: "Cost optimization recommendations have not been updated in >1h"
+
+        - alert: CostOptimizerDown
+          expr: |
+            up{job="cost-optimizer"} == 0
+          for: 2m
+          labels:
+            severity: warning
+            team: finops
+            service: cost-optimizer
+            category: availability
+          annotations:
+            summary: "Cost Optimizer instance {{ $labels.instance }} is down"
+
+    # =========================================================================
+    # Kafka / Data Pipeline Alerts
+    # =========================================================================
+    - name: kafka.pipeline.alerts
+      interval: 30s
+      rules:
+        - alert: KafkaConsumerGroupLagHigh
+          expr: |
+            kafka_consumer_group_lag{namespace="self-healing"} > 5000
+          for: 10m
+          labels:
+            severity: warning
+            team: platform
+            category: data-pipeline
+          annotations:
+            summary: "Kafka consumer group {{ $labels.group }} lag is {{ $value }} on topic {{ $labels.topic }}"
+            description: "Consumer is falling behind. Check consumer health and processing throughput."
+
+        - alert: KafkaConsumerGroupLagCritical
+          expr: |
+            kafka_consumer_group_lag{namespace="self-healing"} > 50000
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+            category: data-pipeline
+          annotations:
+            summary: "Critical Kafka lag: {{ $labels.group }} has {{ $value }} messages behind on {{ $labels.topic }}"
+
+        - alert: KafkaTopicUnderReplicatedPartitions
+          expr: |
+            kafka_topic_partition_under_replicated_partition > 0
+          for: 5m
+          labels:
+            severity: critical
+            team: infrastructure
+            category: data-pipeline
+          annotations:
+            summary: "Under-replicated partitions on topic {{ $labels.topic }}"
+            description: "Partition {{ $labels.partition }} of topic {{ $labels.topic }} is under-replicated."

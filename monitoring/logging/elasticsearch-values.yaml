@@ -1,0 +1,136 @@
+# =============================================================================
+# Elasticsearch — Helm Values for Production Cluster
+# Chart: elastic/elasticsearch
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: elasticsearch-helm-values
+  namespace: logging
+  labels:
+    app.kubernetes.io/part-of: self-healing-infra
+data:
+  values.yaml: |
+    # =========================================================================
+    # Elasticsearch Cluster Configuration
+    # =========================================================================
+    clusterName: "self-healing-logs"
+    nodeGroup: "master"
+
+    replicas: 3
+    minimumMasterNodes: 2
+
+    image: "docker.elastic.co/elasticsearch/elasticsearch"
+    imageTag: "8.13.0"
+
+    roles:
+      - master
+      - data
+      - data_content
+      - data_hot
+      - ingest
+
+    resources:
+      requests:
+        cpu: "1"
+        memory: "4Gi"
+      limits:
+        cpu: "2"
+        memory: "4Gi"
+
+    volumeClaimTemplate:
+      accessModes: ["ReadWriteOnce"]
+      storageClassName: gp3
+      resources:
+        requests:
+          storage: 100Gi
+
+    esJavaOpts: "-Xmx2g -Xms2g"
+
+    esConfig:
+      elasticsearch.yml: |
+        cluster.name: self-healing-logs
+        network.host: 0.0.0.0
+
+        # Security
+        xpack.security.enabled: true
+        xpack.security.transport.ssl.enabled: true
+        xpack.security.transport.ssl.verification_mode: certificate
+        xpack.security.transport.ssl.keystore.path: /usr/share/elasticsearch/config/certs/elastic-certificates.p12
+        xpack.security.transport.ssl.truststore.path: /usr/share/elasticsearch/config/certs/elastic-certificates.p12
+
+        # ILM
+        xpack.ilm.enabled: true
+
+        # Performance
+        indices.memory.index_buffer_size: 20%
+        indices.queries.cache.size: 15%
+        thread_pool.write.queue_size: 1000
+        thread_pool.search.queue_size: 1000
+
+        # Circuit Breakers
+        indices.breaker.total.use_real_memory: true
+        indices.breaker.total.limit: 85%
+        indices.breaker.fielddata.limit: 30%
+        indices.breaker.request.limit: 40%
+
+        # Allocation
+        cluster.routing.allocation.disk.threshold_enabled: true
+        cluster.routing.allocation.disk.watermark.low: 85%
+        cluster.routing.allocation.disk.watermark.high: 90%
+        cluster.routing.allocation.disk.watermark.flood_stage: 95%
+
+    nodeSelector:
+      node-role: logging
+
+    tolerations:
+      - key: dedicated
+        value: logging
+        effect: NoSchedule
+
+    antiAffinity: "hard"
+
+    podSecurityContext:
+      fsGroup: 1000
+      runAsUser: 1000
+
+    # Readiness probe
+    readinessProbe:
+      initialDelaySeconds: 30
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 3
+
+    protocol: https
+    httpPort: 9200
+    transportPort: 9300
+
+    service:
+      type: ClusterIP
+      httpPortName: http
+      transportPortName: transport
+
+    updateStrategy: RollingUpdate
+
+    maxUnavailable: 1
+
+    # Prometheus exporter sidecar
+    extraContainers:
+      - name: elasticsearch-exporter
+        image: quay.io/prometheuscommunity/elasticsearch-exporter:v1.7.0
+        args:
+          - "--es.uri=https://localhost:9200"
+          - "--es.ssl-skip-verify"
+          - "--es.all"
+          - "--es.indices"
+          - "--es.shards"
+        ports:
+          - containerPort: 9114
+            name: metrics
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 100m
+            memory: 128Mi

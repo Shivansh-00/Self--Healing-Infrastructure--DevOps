@@ -1,0 +1,32 @@
+# ==============================================================================
+# notification-service — Staging Environment Overrides
+# ==============================================================================
+
+replicaCount: 2
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 70
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+env:
+  ENVIRONMENT: "staging"
+  LOG_LEVEL: "INFO"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka.self-healing.svc.cluster.local:9092"
+  POSTGRES_HOST: "postgresql.self-healing.svc.cluster.local"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "self_healing"
+  REDIS_HOST: "redis.self-healing.svc.cluster.local"
+  REDIS_PORT: "6379"
+  NOTIFICATION_RATE_LIMIT: "100"
+  NOTIFICATION_BATCH_SIZE: "25"
+  NOTIFICATION_RETRY_MAX: "2"

@@ -1,0 +1,4 @@
+# pytest configuration
+[tool.pytest.ini_options]
+testpaths = ["services"]
+asyncio_mode = "auto"

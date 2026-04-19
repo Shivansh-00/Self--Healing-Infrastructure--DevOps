@@ -1,0 +1,468 @@
+# =============================================================================
+# kube-prometheus-stack — Helm Values
+# =============================================================================
+# Production-grade Prometheus + Grafana + Alertmanager deployed via the
+# prometheus-community/kube-prometheus-stack chart.
+#
+# Install:
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   helm install monitoring prometheus-community/kube-prometheus-stack \
+#     -n monitoring -f kube-prometheus-stack-values.yaml
+# =============================================================================
+
+nameOverride: "self-healing"
+fullnameOverride: "self-healing-monitoring"
+
+# ---------------------------------------------------------------------------
+# Global
+# ---------------------------------------------------------------------------
+global:
+  rbac:
+    create: true
+
+# ---------------------------------------------------------------------------
+# Prometheus
+# ---------------------------------------------------------------------------
+prometheus:
+  enabled: true
+
+  prometheusSpec:
+    replicas: 2
+    retention: 15d
+    retentionSize: "45GB"
+    scrapeInterval: "15s"
+    evaluationInterval: "15s"
+
+    # Resource limits
+    resources:
+      requests:
+        cpu: "1"
+        memory: 4Gi
+      limits:
+        cpu: "2"
+        memory: 8Gi
+
+    # Persistent storage
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 50Gi
+
+    # Scrape self-healing namespace
+    serviceMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorNamespaceSelector:
+      matchNames:
+        - self-healing
+        - monitoring
+        - logging
+
+    podMonitorSelectorNilUsesHelmValues: false
+    podMonitorNamespaceSelector:
+      matchNames:
+        - self-healing
+        - monitoring
+
+    ruleSelectorNilUsesHelmValues: false
+    ruleNamespaceSelector:
+      matchNames:
+        - self-healing
+        - monitoring
+
+    # Thanos sidecar for long-term storage
+    thanos:
+      objectStorageConfig:
+        existingSecret:
+          name: thanos-objstore-config
+          key: objstore.yml
+
+    # Security context
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 65534
+      fsGroup: 65534
+
+    # Pod topology spread
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: prometheus
+
+    # Node affinity — schedule on monitoring nodes
+    nodeSelector:
+      node-role: monitoring
+
+    tolerations:
+      - key: "dedicated"
+        operator: "Equal"
+        value: "monitoring"
+        effect: "NoSchedule"
+
+    # Additional scrape configs for external targets
+    additionalScrapeConfigs:
+      - job_name: "kubernetes-pods"
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - self-healing
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            action: keep
+            regex: "true"
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - source_labels: [__meta_kubernetes_namespace]
+            action: replace
+            target_label: namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            action: replace
+            target_label: pod
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+            action: replace
+            target_label: service
+
+  # Ingress (internal)
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    annotations:
+      nginx.ingress.kubernetes.io/auth-type: basic
+      nginx.ingress.kubernetes.io/auth-secret: monitoring/prometheus-basic-auth
+    hosts:
+      - prometheus.self-healing.internal
+    tls:
+      - secretName: prometheus-tls
+        hosts:
+          - prometheus.self-healing.internal
+
+# ---------------------------------------------------------------------------
+# Alertmanager
+# ---------------------------------------------------------------------------
+alertmanager:
+  enabled: true
+
+  alertmanagerSpec:
+    replicas: 3
+    retention: "120h"
+
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 200m
+        memory: 512Mi
+
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 5Gi
+
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: alertmanager
+
+    nodeSelector:
+      node-role: monitoring
+
+    tolerations:
+      - key: "dedicated"
+        operator: "Equal"
+        value: "monitoring"
+        effect: "NoSchedule"
+
+  # Config loaded from separate ConfigMap — see alertmanager-config.yaml
+  config:
+    global:
+      resolve_timeout: 5m
+      slack_api_url_file: /etc/alertmanager/secrets/slack-webhook-url
+
+    route:
+      receiver: "slack-default"
+      group_by: ["alertname", "namespace", "service"]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+
+      routes:
+        # Critical — PagerDuty + Slack
+        - receiver: "pagerduty-critical"
+          matchers:
+            - severity="critical"
+          group_wait: 10s
+          repeat_interval: 1h
+          continue: true
+
+        - receiver: "slack-critical"
+          matchers:
+            - severity="critical"
+          group_wait: 10s
+          repeat_interval: 1h
+
+        # Warning — Slack
+        - receiver: "slack-warning"
+          matchers:
+            - severity="warning"
+          repeat_interval: 4h
+
+        # Self-healing actions — dedicated channel
+        - receiver: "slack-self-healing"
+          matchers:
+            - component="self-healing"
+          group_by: ["alertname", "action_type"]
+          repeat_interval: 30m
+
+        # Watchdog — deadman's switch
+        - receiver: "slack-watchdog"
+          matchers:
+            - alertname="Watchdog"
+          repeat_interval: 5m
+
+    receivers:
+      - name: "slack-default"
+        slack_configs:
+          - channel: "#infra-alerts"
+            send_resolved: true
+            title: '{{ template "slack.title" . }}'
+            text: '{{ template "slack.text" . }}'
+
+      - name: "slack-critical"
+        slack_configs:
+          - channel: "#infra-critical"
+            send_resolved: true
+            title: '{{ template "slack.title" . }}'
+            text: '{{ template "slack.text" . }}'
+
+      - name: "slack-warning"
+        slack_configs:
+          - channel: "#infra-alerts"
+            send_resolved: true
+            title: '{{ template "slack.title" . }}'
+            text: '{{ template "slack.text" . }}'
+
+      - name: "slack-self-healing"
+        slack_configs:
+          - channel: "#self-healing-ops"
+            send_resolved: true
+            title: '{{ template "slack.self-healing.title" . }}'
+            text: '{{ template "slack.self-healing.text" . }}'
+
+      - name: "pagerduty-critical"
+        pagerduty_configs:
+          - service_key_file: /etc/alertmanager/secrets/pagerduty-service-key
+            severity: '{{ if eq .CommonLabels.severity "critical" }}critical{{ else }}warning{{ end }}'
+            description: '{{ .CommonAnnotations.summary }}'
+
+      - name: "slack-watchdog"
+        slack_configs:
+          - channel: "#infra-heartbeat"
+            send_resolved: true
+            title: "Watchdog"
+            text: "Alertmanager is healthy."
+
+    inhibit_rules:
+      # Critical silences warning for the same alert
+      - source_matchers:
+          - severity="critical"
+        target_matchers:
+          - severity="warning"
+        equal: ["alertname", "namespace", "service"]
+
+      # Node-level issues suppress pod-level alerts on that node
+      - source_matchers:
+          - alertname="KubeNodeNotReady"
+        target_matchers:
+          - severity=~"warning|critical"
+        equal: ["node"]
+
+    templates:
+      - '/etc/alertmanager/templates/*.tmpl'
+
+  templateFiles:
+    slack.tmpl: |-
+      {{ define "slack.title" }}
+      [{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .CommonLabels.alertname }}
+      {{ end }}
+
+      {{ define "slack.text" }}
+      {{ range .Alerts }}
+      *Severity:* `{{ .Labels.severity }}`
+      *Service:* `{{ .Labels.service }}` / `{{ .Labels.namespace }}`
+      *Summary:* {{ .Annotations.summary }}
+      *Description:* {{ .Annotations.description }}
+      {{ if .Annotations.runbook_url }}*Runbook:* {{ .Annotations.runbook_url }}{{ end }}
+      {{ end }}
+      {{ end }}
+
+      {{ define "slack.self-healing.title" }}
+      :robot_face: [Self-Healing {{ .Status | toUpper }}] {{ .CommonLabels.alertname }}
+      {{ end }}
+
+      {{ define "slack.self-healing.text" }}
+      {{ range .Alerts }}
+      *Action:* `{{ .Labels.action_type }}`
+      *Target:* `{{ .Labels.target_service }}` in `{{ .Labels.namespace }}`
+      *Reason:* {{ .Annotations.summary }}
+      *Result:* {{ .Annotations.description }}
+      {{ end }}
+      {{ end }}
+
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    annotations:
+      nginx.ingress.kubernetes.io/auth-type: basic
+      nginx.ingress.kubernetes.io/auth-secret: monitoring/prometheus-basic-auth
+    hosts:
+      - alertmanager.self-healing.internal
+    tls:
+      - secretName: alertmanager-tls
+        hosts:
+          - alertmanager.self-healing.internal
+
+# ---------------------------------------------------------------------------
+# Grafana
+# ---------------------------------------------------------------------------
+grafana:
+  enabled: true
+  replicas: 2
+
+  adminUser: admin
+  adminPassword: ""  # Set via existing secret
+  admin:
+    existingSecret: grafana-admin-credentials
+    userKey: admin-user
+    passwordKey: admin-password
+
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+
+  persistence:
+    enabled: true
+    type: pvc
+    storageClassName: gp3
+    size: 10Gi
+
+  grafana.ini:
+    server:
+      root_url: https://grafana.self-healing.internal
+    auth:
+      disable_login_form: false
+    auth.generic_oauth:
+      enabled: false
+    users:
+      auto_assign_org_role: Viewer
+    security:
+      cookie_secure: true
+      strict_transport_security: true
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+      folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: true
+    datasources:
+      enabled: true
+      label: grafana_datasource
+      labelValue: "1"
+
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: "self-healing"
+          orgId: 1
+          folder: "Self-Healing Infrastructure"
+          type: file
+          disableDeletion: true
+          editable: false
+          options:
+            path: /var/lib/grafana/dashboards/self-healing
+
+  nodeSelector:
+    node-role: monitoring
+
+  tolerations:
+    - key: "dedicated"
+      operator: "Equal"
+      value: "monitoring"
+      effect: "NoSchedule"
+
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+    hosts:
+      - grafana.self-healing.internal
+    tls:
+      - secretName: grafana-tls
+        hosts:
+          - grafana.self-healing.internal
+
+# ---------------------------------------------------------------------------
+# Prometheus Node Exporter
+# ---------------------------------------------------------------------------
+nodeExporter:
+  enabled: true
+
+# ---------------------------------------------------------------------------
+# kube-state-metrics
+# ---------------------------------------------------------------------------
+kubeStateMetrics:
+  enabled: true
+
+# ---------------------------------------------------------------------------
+# Prometheus Operator
+# ---------------------------------------------------------------------------
+prometheusOperator:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 200m
+      memory: 512Mi
+
+  nodeSelector:
+    node-role: monitoring
+
+  tolerations:
+    - key: "dedicated"
+      operator: "Equal"
+      value: "monitoring"
+      effect: "NoSchedule"

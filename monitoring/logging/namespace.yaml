@@ -1,0 +1,125 @@
+# =============================================================================
+# Logging Namespace — Dedicated namespace for log collection & storage
+# =============================================================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: logging
+  labels:
+    app.kubernetes.io/part-of: self-healing-infra
+    purpose: logging
+---
+# =============================================================================
+# Resource Quota — Prevent logging from consuming excessive cluster resources
+# =============================================================================
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: logging-quota
+  namespace: logging
+spec:
+  hard:
+    requests.cpu: "4"
+    requests.memory: 8Gi
+    limits.cpu: "8"
+    limits.memory: 16Gi
+    persistentvolumeclaims: "20"
+    requests.storage: 500Gi
+---
+# =============================================================================
+# Network Policy — Allow Fluent Bit → Elasticsearch, Prometheus scraping
+# =============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fluent-bit-egress
+  namespace: logging
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: fluent-bit
+  policyTypes:
+    - Egress
+    - Ingress
+  ingress:
+    # Allow Prometheus to scrape metrics
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              purpose: monitoring
+      ports:
+        - protocol: TCP
+          port: 2020
+  egress:
+    # Elasticsearch
+    - to:
+        - podSelector:
+            matchLabels:
+              app: elasticsearch-master
+      ports:
+        - protocol: TCP
+          port: 9200
+    # Kubernetes API (for metadata enrichment)
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - protocol: TCP
+          port: 443
+    # DNS resolution
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# =============================================================================
+# Network Policy — Elasticsearch access control
+# =============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: elasticsearch-access
+  namespace: logging
+spec:
+  podSelector:
+    matchLabels:
+      app: elasticsearch-master
+  policyTypes:
+    - Ingress
+  ingress:
+    # Fluent Bit log shipping
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: fluent-bit
+      ports:
+        - protocol: TCP
+          port: 9200
+    # Grafana datasource queries
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              purpose: monitoring
+      ports:
+        - protocol: TCP
+          port: 9200
+    # Kibana UI
+    - from:
+        - podSelector:
+            matchLabels:
+              app: kibana
+      ports:
+        - protocol: TCP
+          port: 9200
+    # Inter-node communication
+    - from:
+        - podSelector:
+            matchLabels:
+              app: elasticsearch-master
+      ports:
+        - protocol: TCP
+          port: 9200
+        - protocol: TCP
+          port: 9300

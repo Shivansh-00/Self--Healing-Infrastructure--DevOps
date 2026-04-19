@@ -1,0 +1,142 @@
+# ==============================================================================
+# healing-controller — Default Values
+# ==============================================================================
+
+replicaCount: 2
+
+image:
+  repository: ""
+  tag: "latest"
+  pullPolicy: IfNotPresent
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: healing-controller
+  annotations: {}
+
+# Healing controller needs elevated RBAC for K8s API access
+rbac:
+  create: true
+  clusterRole: true
+
+service:
+  type: ClusterIP
+  port: 8003
+  targetPort: 8003
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+autoscaling:
+  enabled: false  # Controller uses leader election; scale carefully
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: DoNotSchedule
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: healing-controller
+
+# Leader election prevents split-brain remediation
+leaderElection:
+  enabled: true
+  leaseDuration: "15s"
+  renewDeadline: "10s"
+  retryPeriod: "2s"
+
+# Phase 8: Webhook configuration for HealingPolicy admission control
+webhook:
+  enabled: true
+  failurePolicy: Fail        # Fail-closed for safety
+  timeoutSeconds: 10
+  certManager: false          # Set true if cert-manager is installed
+  caBundle: ""                # Base64-encoded CA cert if not using cert-manager
+  issuerRef:
+    name: selfsigned-issuer
+    kind: ClusterIssuer
+
+# Phase 8: Operator configuration
+operator:
+  enabled: true
+  namespace: ""               # Empty = watch all namespaces
+
+env:
+  ENVIRONMENT: "production"
+  LOG_LEVEL: "INFO"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka.self-healing.svc.cluster.local:9092"
+  POSTGRES_HOST: "postgresql.self-healing.svc.cluster.local"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "self_healing"
+  REDIS_HOST: "redis.self-healing.svc.cluster.local"
+  REDIS_PORT: "6379"
+  LEADER_ELECTION_ENABLED: "true"
+  MAX_CONCURRENT_HEALINGS: "5"
+  HEALING_TIMEOUT_SECONDS: "300"
+  DRY_RUN: "false"
+  OPERATOR_ENABLED: "true"
+  FEEDBACK_ENABLED: "true"
+  WEBHOOK_ENABLED: "true"
+
+secrets:
+  existingSecret: "healing-controller-secrets"
+
+livenessProbe:
+  httpGet:
+    path: /health
+    port: 8003
+  initialDelaySeconds: 15
+  periodSeconds: 20
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /health
+    port: 8003
+  initialDelaySeconds: 10
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+startupProbe:
+  httpGet:
+    path: /health
+    port: 8003
+  initialDelaySeconds: 5
+  periodSeconds: 5
+  failureThreshold: 30
+
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8003"
+  prometheus.io/path: "/metrics"
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL

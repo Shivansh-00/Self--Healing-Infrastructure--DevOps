@@ -1,0 +1,90 @@
+# ─────────────────────────────────────────────────────────────
+# StressChaos — CPU & Memory Stress Experiments
+# Validates: HIGH_CPU / HIGH_MEMORY anomaly detection, autoscaling
+# ─────────────────────────────────────────────────────────────
+apiVersion: chaos-mesh.org/v1alpha1
+kind: StressChaos
+metadata:
+  name: cpu-stress-metrics-collector
+  namespace: chaos-testing
+  labels:
+    experiment: cpu-stress
+    tier: basic
+    app.kubernetes.io/part-of: self-healing-infra
+  annotations:
+    chaos.selfhealing.io/description: "CPU stress on metrics-collector to trigger HIGH_CPU"
+    chaos.selfhealing.io/expected-detection-seconds: "30"
+spec:
+  mode: all
+  selector:
+    namespaces:
+      - self-healing
+    labelSelectors:
+      app.kubernetes.io/name: metrics-collector
+  stressors:
+    cpu:
+      workers: 4
+      load: 90
+  duration: "120s"
+---
+# Memory stress — approach OOM threshold
+apiVersion: chaos-mesh.org/v1alpha1
+kind: StressChaos
+metadata:
+  name: memory-stress-anomaly-detector
+  namespace: chaos-testing
+  labels:
+    experiment: memory-stress
+    tier: advanced
+    app.kubernetes.io/part-of: self-healing-infra
+  annotations:
+    chaos.selfhealing.io/description: "Memory pressure on anomaly-detector to trigger OOM_PREDICTED"
+    chaos.selfhealing.io/expected-detection-seconds: "20"
+spec:
+  mode: all
+  selector:
+    namespaces:
+      - self-healing
+    labelSelectors:
+      app.kubernetes.io/name: anomaly-detector
+  stressors:
+    memory:
+      workers: 2
+      size: "512MB"
+  duration: "90s"
+---
+# Combined CPU + Memory stress — simulates resource exhaustion
+apiVersion: chaos-mesh.org/v1alpha1
+kind: StressChaos
+metadata:
+  name: resource-exhaustion-combined
+  namespace: chaos-testing
+  labels:
+    experiment: resource-exhaustion
+    tier: advanced
+    app.kubernetes.io/part-of: self-healing-infra
+  annotations:
+    chaos.selfhealing.io/description: "Combined CPU + memory stress across services"
+    chaos.selfhealing.io/expected-detection-seconds: "15"
+spec:
+  mode: one
+  selector:
+    namespaces:
+      - self-healing
+    labelSelectors:
+      app.kubernetes.io/part-of: self-healing-infra
+    expressionSelectors:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - api-gateway
+          - metrics-collector
+          - cost-optimizer
+  stressors:
+    cpu:
+      workers: 2
+      load: 80
+    memory:
+      workers: 1
+      size: "256MB"
+  duration: "120s"

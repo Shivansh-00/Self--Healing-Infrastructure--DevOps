@@ -1,0 +1,35 @@
+# ==============================================================================
+# notification-service — Dev Environment Overrides
+# ==============================================================================
+
+replicaCount: 1
+
+image:
+  pullPolicy: Always
+
+autoscaling:
+  enabled: false
+
+podDisruptionBudget:
+  enabled: false
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 100m
+    memory: 128Mi
+
+env:
+  ENVIRONMENT: "development"
+  LOG_LEVEL: "DEBUG"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka.self-healing.svc.cluster.local:9092"
+  POSTGRES_HOST: "postgresql.self-healing.svc.cluster.local"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "self_healing"
+  REDIS_HOST: "redis.self-healing.svc.cluster.local"
+  REDIS_PORT: "6379"
+  NOTIFICATION_RATE_LIMIT: "1000"
+  NOTIFICATION_BATCH_SIZE: "10"
+  NOTIFICATION_RETRY_MAX: "1"

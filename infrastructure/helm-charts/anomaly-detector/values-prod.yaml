@@ -1,0 +1,38 @@
+# anomaly-detector — Production values
+replicaCount: 3
+
+image:
+  repository: ""
+  tag: "latest"
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 75
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2
+
+resources:
+  requests:
+    cpu: "1"
+    memory: 1Gi
+  limits:
+    cpu: "2"
+    memory: 2Gi
+
+env:
+  ENVIRONMENT: "production"
+  LOG_LEVEL: "WARNING"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka.self-healing.svc.cluster.local:9092"
+  POSTGRES_HOST: "postgresql.self-healing.svc.cluster.local"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "self_healing"
+  REDIS_HOST: "redis.self-healing.svc.cluster.local"
+  REDIS_PORT: "6379"
+  MODEL_PATH: "/app/models"
+  ANOMALY_THRESHOLD: "0.85"
+  PREDICTION_INTERVAL_SECONDS: "30"

@@ -1,0 +1,57 @@
+# Self-Healing Infrastructure — Prometheus Local Config
+# Used for docker-compose local development only.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+
+rule_files: []
+
+scrape_configs:
+  # Prometheus self-monitoring
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # API Gateway
+  - job_name: "api-gateway"
+    static_configs:
+      - targets: ["host.docker.internal:8000"]
+    metrics_path: /metrics
+    scrape_interval: 15s
+
+  # Metrics Collector
+  - job_name: "metrics-collector"
+    static_configs:
+      - targets: ["host.docker.internal:8001"]
+    metrics_path: /metrics
+    scrape_interval: 15s
+
+  # Anomaly Detector
+  - job_name: "anomaly-detector"
+    static_configs:
+      - targets: ["host.docker.internal:8002"]
+    metrics_path: /metrics
+    scrape_interval: 15s
+
+  # Healing Controller
+  - job_name: "healing-controller"
+    static_configs:
+      - targets: ["host.docker.internal:8003"]
+    metrics_path: /metrics
+    scrape_interval: 15s
+
+  # Notification Service
+  - job_name: "notification-service"
+    static_configs:
+      - targets: ["host.docker.internal:8004"]
+    metrics_path: /metrics
+    scrape_interval: 15s
+
+  # Cost Optimizer
+  - job_name: "cost-optimizer"
+    static_configs:
+      - targets: ["host.docker.internal:8005"]
+    metrics_path: /metrics
+    scrape_interval: 60s

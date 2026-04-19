@@ -1,0 +1,85 @@
+# ─────────────────────────────────────────────────────────────
+# PodChaos — Pod Kill Experiment
+# Targets: random pods in the self-healing namespace
+# Validates: healing-controller detects and restarts pods
+# ─────────────────────────────────────────────────────────────
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: pod-kill-random
+  namespace: chaos-testing
+  labels:
+    experiment: pod-kill
+    tier: basic
+    app.kubernetes.io/part-of: self-healing-infra
+  annotations:
+    chaos.selfhealing.io/description: "Kill random pods to validate self-healing recovery"
+    chaos.selfhealing.io/expected-recovery-seconds: "60"
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces:
+      - self-healing
+    labelSelectors:
+      app.kubernetes.io/part-of: self-healing-infra
+    expressionSelectors:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - api-gateway
+          - metrics-collector
+          - anomaly-detector
+          - notification-service
+          - cost-optimizer
+  gracePeriod: 0
+  duration: "30s"
+  scheduler:
+    cron: "@every 5m"
+---
+# Targeted pod kill — specifically the api-gateway
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: pod-kill-api-gateway
+  namespace: chaos-testing
+  labels:
+    experiment: pod-kill
+    tier: targeted
+    app.kubernetes.io/part-of: self-healing-infra
+  annotations:
+    chaos.selfhealing.io/description: "Kill api-gateway pod to validate ingress recovery"
+    chaos.selfhealing.io/expected-recovery-seconds: "45"
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces:
+      - self-healing
+    labelSelectors:
+      app.kubernetes.io/name: api-gateway
+  gracePeriod: 0
+  duration: "30s"
+---
+# Pod failure — make container enter CrashLoopBackOff
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: pod-failure-anomaly-detector
+  namespace: chaos-testing
+  labels:
+    experiment: pod-failure
+    tier: advanced
+    app.kubernetes.io/part-of: self-healing-infra
+  annotations:
+    chaos.selfhealing.io/description: "Simulate pod failure on anomaly-detector"
+    chaos.selfhealing.io/expected-recovery-seconds: "90"
+spec:
+  action: pod-failure
+  mode: one
+  selector:
+    namespaces:
+      - self-healing
+    labelSelectors:
+      app.kubernetes.io/name: anomaly-detector
+  duration: "60s"

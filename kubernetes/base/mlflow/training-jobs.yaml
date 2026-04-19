@@ -1,0 +1,250 @@
+# ==============================================================================
+# ML Training Pipeline — Kubernetes CronJob & Job Manifests
+# ==============================================================================
+# 1. CronJob: Scheduled weekly retraining (Sunday 02:00 UTC)
+# 2. Job template: On-demand pipeline run (triggered by drift/feedback)
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# CronJob: Scheduled Retraining
+# ------------------------------------------------------------------------------
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ml-training-scheduled
+  namespace: ml-platform
+  labels:
+    app.kubernetes.io/name: ml-training
+    app.kubernetes.io/component: scheduled-pipeline
+    app.kubernetes.io/part-of: self-healing-infra
+spec:
+  schedule: "0 2 * * 0"  # Every Sunday at 02:00 UTC
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 5
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 14400  # 4 hours max
+      ttlSecondsAfterFinished: 86400  # Clean up after 24h
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: ml-training
+            app.kubernetes.io/component: scheduled-pipeline
+          annotations:
+            prometheus.io/scrape: "true"
+            prometheus.io/port: "8080"
+        spec:
+          serviceAccountName: ml-training
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            fsGroup: 1000
+          containers:
+            - name: ml-pipeline
+              image: self-healing-ml-pipeline:latest
+              args:
+                - --trigger=scheduled
+              env:
+                - name: MLFLOW_TRACKING_URI
+                  value: "http://mlflow.ml-platform.svc.cluster.local:5000"
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: ml-training-secrets
+                      key: aws-access-key-id
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: ml-training-secrets
+                      key: aws-secret-access-key
+                - name: AWS_REGION
+                  valueFrom:
+                    configMapKeyRef:
+                      name: ml-training-config
+                      key: aws-region
+                - name: ML_MODEL_BUCKET
+                  valueFrom:
+                    configMapKeyRef:
+                      name: ml-training-config
+                      key: model-bucket
+              resources:
+                requests:
+                  cpu: "2"
+                  memory: 4Gi
+                limits:
+                  cpu: "4"
+                  memory: 8Gi
+                  # nvidia.com/gpu: "1"  # Uncomment for GPU training
+              volumeMounts:
+                - name: training-data
+                  mountPath: /app/ml/training/data
+                - name: artifacts
+                  mountPath: /app/ml/artifacts
+          volumes:
+            - name: training-data
+              emptyDir:
+                sizeLimit: 10Gi
+            - name: artifacts
+              emptyDir:
+                sizeLimit: 5Gi
+---
+# ------------------------------------------------------------------------------
+# Job: On-demand Pipeline Run (drift-triggered / manual)
+# ------------------------------------------------------------------------------
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ml-training-ondemand
+  namespace: ml-platform
+  labels:
+    app.kubernetes.io/name: ml-training
+    app.kubernetes.io/component: ondemand-pipeline
+    app.kubernetes.io/part-of: self-healing-infra
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 14400
+  ttlSecondsAfterFinished: 43200  # 12h
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ml-training
+        app.kubernetes.io/component: ondemand-pipeline
+    spec:
+      serviceAccountName: ml-training
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: ml-pipeline
+          image: self-healing-ml-pipeline:latest
+          args:
+            - --trigger=drift_detected
+            - --skip-data-gen
+          env:
+            - name: MLFLOW_TRACKING_URI
+              value: "http://mlflow.ml-platform.svc.cluster.local:5000"
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: ml-training-secrets
+                  key: aws-access-key-id
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ml-training-secrets
+                  key: aws-secret-access-key
+            - name: AWS_REGION
+              valueFrom:
+                configMapKeyRef:
+                  name: ml-training-config
+                  key: aws-region
+            - name: ML_MODEL_BUCKET
+              valueFrom:
+                configMapKeyRef:
+                  name: ml-training-config
+                  key: model-bucket
+          resources:
+            requests:
+              cpu: "2"
+              memory: 4Gi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+          volumeMounts:
+            - name: training-data
+              mountPath: /app/ml/training/data
+            - name: artifacts
+              mountPath: /app/ml/artifacts
+      volumes:
+        - name: training-data
+          emptyDir:
+            sizeLimit: 10Gi
+        - name: artifacts
+          emptyDir:
+            sizeLimit: 5Gi
+---
+# ------------------------------------------------------------------------------
+# ServiceAccount for training jobs
+# ------------------------------------------------------------------------------
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ml-training
+  namespace: ml-platform
+  labels:
+    app.kubernetes.io/name: ml-training
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::role/ml-training-role
+---
+# ------------------------------------------------------------------------------
+# ConfigMap
+# ------------------------------------------------------------------------------
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ml-training-config
+  namespace: ml-platform
+data:
+  aws-region: "us-east-1"
+  model-bucket: "self-healing-ml-artifacts"
+---
+# ------------------------------------------------------------------------------
+# Secrets (placeholder — use SealedSecrets / ExternalSecrets in prod)
+# ------------------------------------------------------------------------------
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ml-training-secrets
+  namespace: ml-platform
+type: Opaque
+stringData:
+  aws-access-key-id: "REPLACE_ME"
+  aws-secret-access-key: "REPLACE_ME"
+---
+# ------------------------------------------------------------------------------
+# RBAC: Allow training jobs to create Jobs (for drift-triggered retraining)
+# ------------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ml-training-job-creator
+  namespace: ml-platform
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ml-training-job-creator-binding
+  namespace: ml-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ml-training-job-creator
+subjects:
+  - kind: ServiceAccount
+    name: ml-training
+    namespace: ml-platform
+---
+# ------------------------------------------------------------------------------
+# PodDisruptionBudget — protect long-running training
+# ------------------------------------------------------------------------------
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ml-training-pdb
+  namespace: ml-platform
+spec:
+  minAvailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ml-training

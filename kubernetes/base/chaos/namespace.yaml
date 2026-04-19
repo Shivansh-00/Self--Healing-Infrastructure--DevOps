@@ -1,0 +1,39 @@
+---
+# Dedicated namespace for Chaos Mesh components and experiments
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chaos-testing
+  labels:
+    app.kubernetes.io/part-of: self-healing-infra
+    purpose: chaos-engineering
+---
+# ResourceQuota — prevent chaos experiments from over-consuming cluster resources
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: chaos-testing-quota
+  namespace: chaos-testing
+spec:
+  hard:
+    pods: "50"
+    requests.cpu: "4"
+    requests.memory: 4Gi
+    limits.cpu: "8"
+    limits.memory: 8Gi
+---
+# NetworkPolicy — chaos-testing can communicate with self-healing namespace
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-chaos-engine
+  namespace: chaos-testing
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: self-healing

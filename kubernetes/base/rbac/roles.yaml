@@ -1,0 +1,66 @@
+# ==============================================================================
+# RBAC — Namespace-scoped Roles & RoleBindings
+# ==============================================================================
+
+# ── Healing Controller: full control over deployments, pods, replicasets ──────
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: healing-controller
+  namespace: self-healing
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "pods/exec", "services", "configmaps", "events"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/rollback"]
+    verbs: ["create"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: healing-controller
+  namespace: self-healing
+subjects:
+  - kind: ServiceAccount
+    name: healing-controller
+    namespace: self-healing
+roleRef:
+  kind: Role
+  name: healing-controller
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# ── Metrics Collector: read-only access for service discovery ────────────────
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: metrics-collector
+  namespace: self-healing
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "endpoints"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: metrics-collector
+  namespace: self-healing
+subjects:
+  - kind: ServiceAccount
+    name: metrics-collector
+    namespace: self-healing
+roleRef:
+  kind: Role
+  name: metrics-collector
+  apiGroup: rbac.authorization.k8s.io

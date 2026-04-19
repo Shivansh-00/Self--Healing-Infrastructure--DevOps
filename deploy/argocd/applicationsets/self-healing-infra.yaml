@@ -1,0 +1,83 @@
+# ArgoCD ApplicationSet for multi-environment deployment
+# Generates applications for each service x environment combination
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: self-healing-infra
+  namespace: argocd
+spec:
+  generators:
+    - matrix:
+        generators:
+          - list:
+              elements:
+                - service: api-gateway
+                  port: "8000"
+                - service: metrics-collector
+                  port: "8001"
+                - service: anomaly-detector
+                  port: "8002"
+                - service: healing-controller
+                  port: "8003"
+                - service: notification-service
+                  port: "8004"
+                - service: cost-optimizer
+                  port: "8005"
+          - list:
+              elements:
+                - env: dev
+                  cluster: https://kubernetes.default.svc
+                  namespace: self-healing
+                  targetRevision: develop
+                - env: staging
+                  cluster: https://kubernetes.default.svc
+                  namespace: self-healing
+                  targetRevision: staging
+                - env: prod
+                  cluster: https://kubernetes.default.svc
+                  namespace: self-healing
+                  targetRevision: main
+
+  template:
+    metadata:
+      name: "{{service}}-{{env}}"
+      namespace: argocd
+      labels:
+        app.kubernetes.io/part-of: self-healing-infra
+        app.kubernetes.io/component: "{{service}}"
+        environment: "{{env}}"
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
+    spec:
+      project: self-healing-infra
+
+      source:
+        repoURL: https://github.com/OWNER/self-healing-infra.git
+        targetRevision: "{{targetRevision}}"
+        path: "infrastructure/helm-charts/{{service}}"
+        helm:
+          valueFiles:
+            - values.yaml
+            - "values-{{env}}.yaml"
+
+      destination:
+        server: "{{cluster}}"
+        namespace: "{{namespace}}"
+
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - PrunePropagationPolicy=foreground
+          - PruneLast=true
+          - ServerSideApply=true
+        retry:
+          limit: 3
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 3m0s
+
+      revisionHistoryLimit: 10

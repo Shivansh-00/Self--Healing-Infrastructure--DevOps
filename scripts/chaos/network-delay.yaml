@@ -1,0 +1,127 @@
+# ─────────────────────────────────────────────────────────────
+# NetworkChaos — Network Delay & Partition Experiments
+# Validates: latency detection, graceful degradation, circuit breaking
+# ─────────────────────────────────────────────────────────────
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: network-delay-inter-service
+  namespace: chaos-testing
+  labels:
+    experiment: network-delay
+    tier: basic
+    app.kubernetes.io/part-of: self-healing-infra
+  annotations:
+    chaos.selfhealing.io/description: "Inject 200ms latency between services"
+    chaos.selfhealing.io/expected-detection-seconds: "30"
+spec:
+  action: delay
+  mode: all
+  selector:
+    namespaces:
+      - self-healing
+    labelSelectors:
+      app.kubernetes.io/part-of: self-healing-infra
+  delay:
+    latency: "200ms"
+    jitter: "50ms"
+    correlation: "75"
+  direction: both
+  duration: "120s"
+---
+# High latency injection — triggers HIGH_LATENCY anomaly
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: network-delay-high-latency
+  namespace: chaos-testing
+  labels:
+    experiment: network-delay
+    tier: advanced
+    app.kubernetes.io/part-of: self-healing-infra
+  annotations:
+    chaos.selfhealing.io/description: "Inject 2s latency to trigger anomaly detection"
+    chaos.selfhealing.io/expected-detection-seconds: "15"
+spec:
+  action: delay
+  mode: all
+  selector:
+    namespaces:
+      - self-healing
+    labelSelectors:
+      app.kubernetes.io/name: api-gateway
+  delay:
+    latency: "2000ms"
+    jitter: "500ms"
+    correlation: "100"
+  direction: to
+  target:
+    selector:
+      namespaces:
+        - self-healing
+      labelSelectors:
+        app.kubernetes.io/name: anomaly-detector
+    mode: all
+  duration: "90s"
+---
+# Network partition — complete isolation between services
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: network-partition-detector
+  namespace: chaos-testing
+  labels:
+    experiment: network-partition
+    tier: advanced
+    app.kubernetes.io/part-of: self-healing-infra
+  annotations:
+    chaos.selfhealing.io/description: "Partition anomaly-detector from other services"
+    chaos.selfhealing.io/expected-detection-seconds: "20"
+spec:
+  action: partition
+  mode: all
+  selector:
+    namespaces:
+      - self-healing
+    labelSelectors:
+      app.kubernetes.io/name: anomaly-detector
+  direction: both
+  target:
+    selector:
+      namespaces:
+        - self-healing
+      labelSelectors:
+        app.kubernetes.io/part-of: self-healing-infra
+    mode: all
+  duration: "60s"
+---
+# Packet loss — simulate degraded network
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: network-loss-kafka
+  namespace: chaos-testing
+  labels:
+    experiment: network-loss
+    tier: advanced
+    app.kubernetes.io/part-of: self-healing-infra
+  annotations:
+    chaos.selfhealing.io/description: "30% packet loss to Kafka brokers"
+spec:
+  action: loss
+  mode: all
+  selector:
+    namespaces:
+      - self-healing
+    labelSelectors:
+      app.kubernetes.io/part-of: self-healing-infra
+  loss:
+    loss: "30"
+    correlation: "50"
+  direction: to
+  target:
+    selector:
+      namespaces:
+        - kafka
+    mode: all
+  duration: "90s"

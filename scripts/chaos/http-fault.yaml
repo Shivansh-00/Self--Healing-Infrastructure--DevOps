@@ -1,0 +1,79 @@
+# ─────────────────────────────────────────────────────────────
+# HTTPChaos — HTTP Fault Injection Experiments
+# Validates: error handling, retry logic, circuit breakers
+# ─────────────────────────────────────────────────────────────
+apiVersion: chaos-mesh.org/v1alpha1
+kind: HTTPChaos
+metadata:
+  name: http-500-api-gateway
+  namespace: chaos-testing
+  labels:
+    experiment: http-fault
+    tier: basic
+    app.kubernetes.io/part-of: self-healing-infra
+  annotations:
+    chaos.selfhealing.io/description: "Inject HTTP 500 errors on api-gateway"
+    chaos.selfhealing.io/expected-detection-seconds: "15"
+spec:
+  mode: all
+  selector:
+    namespaces:
+      - self-healing
+    labelSelectors:
+      app.kubernetes.io/name: api-gateway
+  target: Response
+  port: 8000
+  code: 500
+  replace:
+    body: '{"error": "chaos_injected", "code": 500}'
+    headers:
+      Content-Type: application/json
+  duration: "60s"
+---
+# HTTP abort — simulate connection resets
+apiVersion: chaos-mesh.org/v1alpha1
+kind: HTTPChaos
+metadata:
+  name: http-abort-healing-controller
+  namespace: chaos-testing
+  labels:
+    experiment: http-fault
+    tier: advanced
+    app.kubernetes.io/part-of: self-healing-infra
+  annotations:
+    chaos.selfhealing.io/description: "Abort HTTP requests to healing-controller"
+spec:
+  mode: all
+  selector:
+    namespaces:
+      - self-healing
+    labelSelectors:
+      app.kubernetes.io/name: healing-controller
+  target: Response
+  port: 8003
+  abort: true
+  duration: "45s"
+---
+# HTTP delay + partial failure — realistic degradation
+apiVersion: chaos-mesh.org/v1alpha1
+kind: HTTPChaos
+metadata:
+  name: http-delay-anomaly-detector
+  namespace: chaos-testing
+  labels:
+    experiment: http-fault
+    tier: advanced
+    app.kubernetes.io/part-of: self-healing-infra
+  annotations:
+    chaos.selfhealing.io/description: "Inject 3s delay on anomaly-detector HTTP responses"
+spec:
+  mode: all
+  selector:
+    namespaces:
+      - self-healing
+    labelSelectors:
+      app.kubernetes.io/name: anomaly-detector
+  target: Response
+  port: 8002
+  delay: "3s"
+  duration: "90s"

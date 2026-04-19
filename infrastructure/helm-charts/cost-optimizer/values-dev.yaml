@@ -1,0 +1,35 @@
+# ==============================================================================
+# cost-optimizer — Dev Environment Overrides
+# ==============================================================================
+
+replicaCount: 1
+
+image:
+  pullPolicy: Always
+
+autoscaling:
+  enabled: false
+
+podDisruptionBudget:
+  enabled: false
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 100m
+    memory: 128Mi
+
+env:
+  ENVIRONMENT: "development"
+  LOG_LEVEL: "DEBUG"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka.self-healing.svc.cluster.local:9092"
+  POSTGRES_HOST: "postgresql.self-healing.svc.cluster.local"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "self_healing"
+  REDIS_HOST: "redis.self-healing.svc.cluster.local"
+  REDIS_PORT: "6379"
+  COST_ANALYSIS_INTERVAL_HOURS: "24"
+  COST_ANOMALY_THRESHOLD_PERCENT: "50"
+  AWS_REGION: "us-east-1"

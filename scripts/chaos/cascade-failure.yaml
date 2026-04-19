@@ -1,0 +1,189 @@
+# ─────────────────────────────────────────────────────────────
+# Cascade Failure — Multi-Fault Combination Scenario
+# Validates: system resilience under compounding failures
+# This is a Workflow combining multiple chaos experiments
+# ─────────────────────────────────────────────────────────────
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Workflow
+metadata:
+  name: cascade-failure-scenario
+  namespace: chaos-testing
+  labels:
+    experiment: cascade-failure
+    tier: gameday
+    app.kubernetes.io/part-of: self-healing-infra
+  annotations:
+    chaos.selfhealing.io/description: "Multi-stage cascade failure simulation"
+    chaos.selfhealing.io/expected-recovery-seconds: "300"
+spec:
+  entry: cascade-entry
+  templates:
+    # Entry: serial execution of escalating failures
+    - name: cascade-entry
+      templateType: Serial
+      deadline: "15m"
+      children:
+        - stage-1-network-degradation
+        - observe-1
+        - stage-2-cpu-stress
+        - observe-2
+        - stage-3-pod-kill
+        - observe-3
+
+    # Stage 1: Network degradation
+    - name: stage-1-network-degradation
+      templateType: NetworkChaos
+      deadline: "3m"
+      networkChaos:
+        action: delay
+        mode: all
+        selector:
+          namespaces:
+            - self-healing
+          labelSelectors:
+            app.kubernetes.io/part-of: self-healing-infra
+        delay:
+          latency: "500ms"
+          jitter: "200ms"
+          correlation: "80"
+        direction: both
+        duration: "120s"
+
+    # Observe — wait for detection and recovery
+    - name: observe-1
+      templateType: Suspend
+      deadline: "90s"
+      suspend:
+        duration: "60s"
+
+    # Stage 2: CPU stress while network is recovering
+    - name: stage-2-cpu-stress
+      templateType: StressChaos
+      deadline: "3m"
+      stressChaos:
+        mode: all
+        selector:
+          namespaces:
+            - self-healing
+          labelSelectors:
+            app.kubernetes.io/name: anomaly-detector
+        stressors:
+          cpu:
+            workers: 4
+            load: 85
+        duration: "120s"
+
+    - name: observe-2
+      templateType: Suspend
+      deadline: "90s"
+      suspend:
+        duration: "60s"
+
+    # Stage 3: Pod kills while under stress
+    - name: stage-3-pod-kill
+      templateType: PodChaos
+      deadline: "2m"
+      podChaos:
+        action: pod-kill
+        mode: one
+        selector:
+          namespaces:
+            - self-healing
+          labelSelectors:
+            app.kubernetes.io/part-of: self-healing-infra
+          expressionSelectors:
+            - key: app.kubernetes.io/name
+              operator: In
+              values:
+                - api-gateway
+                - metrics-collector
+                - notification-service
+        gracePeriod: 0
+
+    - name: observe-3
+      templateType: Suspend
+      deadline: "120s"
+      suspend:
+        duration: "90s"
+---
+# Parallel multi-fault — simultaneous failures across layers
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Workflow
+metadata:
+  name: parallel-multi-fault
+  namespace: chaos-testing
+  labels:
+    experiment: multi-fault
+    tier: gameday
+    app.kubernetes.io/part-of: self-healing-infra
+  annotations:
+    chaos.selfhealing.io/description: "Simultaneous network + stress + pod faults"
+spec:
+  entry: parallel-entry
+  templates:
+    - name: parallel-entry
+      templateType: Serial
+      deadline: "10m"
+      children:
+        - simultaneous-faults
+        - recovery-observation
+
+    - name: simultaneous-faults
+      templateType: Parallel
+      deadline: "5m"
+      children:
+        - parallel-network-delay
+        - parallel-cpu-stress
+        - parallel-pod-failure
+
+    - name: parallel-network-delay
+      templateType: NetworkChaos
+      deadline: "3m"
+      networkChaos:
+        action: delay
+        mode: all
+        selector:
+          namespaces:
+            - self-healing
+          labelSelectors:
+            app.kubernetes.io/name: api-gateway
+        delay:
+          latency: "1000ms"
+          jitter: "300ms"
+        direction: both
+        duration: "120s"
+
+    - name: parallel-cpu-stress
+      templateType: StressChaos
+      deadline: "3m"
+      stressChaos:
+        mode: one
+        selector:
+          namespaces:
+            - self-healing
+          labelSelectors:
+            app.kubernetes.io/name: metrics-collector
+        stressors:
+          cpu:
+            workers: 3
+            load: 90
+        duration: "120s"
+
+    - name: parallel-pod-failure
+      templateType: PodChaos
+      deadline: "2m"
+      podChaos:
+        action: pod-failure
+        mode: one
+        selector:
+          namespaces:
+            - self-healing
+          labelSelectors:
+            app.kubernetes.io/name: cost-optimizer
+        duration: "60s"
+
+    - name: recovery-observation
+      templateType: Suspend
+      deadline: "5m"
+      suspend:
+        duration: "180s"

@@ -1,0 +1,36 @@
+# ==============================================================================
+# healing-controller — Staging Environment Overrides
+# ==============================================================================
+
+replicaCount: 2
+
+autoscaling:
+  enabled: false
+
+leaderElection:
+  enabled: true
+  leaseDuration: "15s"
+  renewDeadline: "10s"
+  retryPeriod: "2s"
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+env:
+  ENVIRONMENT: "staging"
+  LOG_LEVEL: "INFO"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka.self-healing.svc.cluster.local:9092"
+  POSTGRES_HOST: "postgresql.self-healing.svc.cluster.local"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "self_healing"
+  REDIS_HOST: "redis.self-healing.svc.cluster.local"
+  REDIS_PORT: "6379"
+  LEADER_ELECTION_ENABLED: "true"
+  MAX_CONCURRENT_HEALINGS: "3"
+  HEALING_TIMEOUT_SECONDS: "300"
+  DRY_RUN: "true"

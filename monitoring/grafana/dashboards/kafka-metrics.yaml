@@ -1,0 +1,192 @@
+# =============================================================================
+# Grafana Dashboard ConfigMap — Kafka & Data Pipeline Metrics
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-kafka-metrics
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/part-of: self-healing-infra
+data:
+  kafka-metrics.json: |
+    {
+      "description": "Kafka cluster health, consumer group lag, topic throughput, and data pipeline metrics",
+      "editable": true,
+      "graphTooltip": 1,
+      "id": null,
+      "panels": [
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+          "id": 500,
+          "title": "📊 Kafka Cluster Health",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }, "mappings": [{ "options": { "0": { "text": "OFFLINE", "color": "red" }, "1": { "text": "ONLINE", "color": "green" } }, "type": "value" }] } },
+          "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
+          "id": 1,
+          "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } },
+          "title": "Kafka Brokers Up",
+          "type": "stat",
+          "targets": [{ "expr": "count(up{job=\"kafka\"} == 1)", "legendFormat": "" }]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } } },
+          "gridPos": { "h": 4, "w": 4, "x": 4, "y": 1 },
+          "id": 2,
+          "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+          "title": "Under-Replicated Partitions",
+          "type": "stat",
+          "targets": [{ "expr": "sum(kafka_topic_partition_under_replicated_partition) or vector(0)", "legendFormat": "" }]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "green", "value": null }] } } },
+          "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
+          "id": 3,
+          "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+          "title": "Active Controllers",
+          "type": "stat",
+          "targets": [{ "expr": "sum(kafka_controller_active_controller_count)", "legendFormat": "" }]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "Bps", "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "green", "value": null }] } } },
+          "gridPos": { "h": 4, "w": 4, "x": 12, "y": 1 },
+          "id": 4,
+          "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+          "title": "Bytes In/s",
+          "type": "stat",
+          "targets": [{ "expr": "sum(rate(kafka_server_brokertopicmetrics_bytesinpersec[5m]))", "legendFormat": "" }]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "Bps", "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "green", "value": null }] } } },
+          "gridPos": { "h": 4, "w": 4, "x": 16, "y": 1 },
+          "id": 5,
+          "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+          "title": "Bytes Out/s",
+          "type": "stat",
+          "targets": [{ "expr": "sum(rate(kafka_server_brokertopicmetrics_bytesoutpersec[5m]))", "legendFormat": "" }]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "iops", "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "green", "value": null }] } } },
+          "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
+          "id": 6,
+          "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+          "title": "Messages In/s",
+          "type": "stat",
+          "targets": [{ "expr": "sum(rate(kafka_server_brokertopicmetrics_messagesinpersec[5m]))", "legendFormat": "" }]
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 },
+          "id": 501,
+          "title": "📉 Consumer Group Lag",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2, "fillOpacity": 15, "thresholdsStyle": { "mode": "line+area" } }, "thresholds": { "steps": [{ "color": "transparent", "value": null }, { "color": "red", "value": 5000 }] } } },
+          "gridPos": { "h": 8, "w": 24, "x": 0, "y": 6 },
+          "id": 7,
+          "options": { "legend": { "displayMode": "table", "placement": "right", "calcs": ["lastNotNull", "max"] }, "tooltip": { "mode": "multi" } },
+          "title": "Consumer Group Lag by Topic",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "sum by (group, topic) (kafka_consumer_group_lag{namespace=\"self-healing\"})", "legendFormat": "{{ group }} / {{ topic }}" }
+          ]
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 14 },
+          "id": 502,
+          "title": "📊 Topic Throughput",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "ops", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2, "fillOpacity": 15 } } },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 15 },
+          "id": 8,
+          "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi" } },
+          "title": "Messages Produced/s by Topic",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "sum by (topic) (rate(kafka_server_brokertopicmetrics_messagesinpersec{topic=~\"metrics.raw|anomalies.detected|actions.results|notifications.outbound\"}[5m]))", "legendFormat": "{{ topic }}" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "Bps", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2, "fillOpacity": 15 } } },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 15 },
+          "id": 9,
+          "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi" } },
+          "title": "Bytes In/s by Topic",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "sum by (topic) (rate(kafka_server_brokertopicmetrics_bytesinpersec{topic=~\"metrics.raw|anomalies.detected|actions.results|notifications.outbound\"}[5m]))", "legendFormat": "{{ topic }}" }
+          ]
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 23 },
+          "id": 503,
+          "title": "🔗 Data Pipeline Flow",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "ops", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2, "fillOpacity": 10 } } },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+          "id": 10,
+          "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean"] }, "tooltip": { "mode": "multi" } },
+          "title": "Pipeline Stage Throughput",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "rate(metrics_collector_ingestion_total[5m])", "legendFormat": "1. Metrics Ingestion" },
+            { "expr": "sum(rate(anomaly_detections_total[5m]))", "legendFormat": "2. Anomaly Detection" },
+            { "expr": "sum(rate(healing_actions_total[5m]))", "legendFormat": "3. Healing Actions" },
+            { "expr": "sum(rate(notifications_delivery_total[5m]))", "legendFormat": "4. Notifications" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2, "fillOpacity": 10 } } },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
+          "id": 11,
+          "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean"] }, "tooltip": { "mode": "multi" } },
+          "title": "Kafka Producer Errors by Service",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "sum by (service) (rate(kafka_producer_errors_total[5m]))", "legendFormat": "{{ service }}" }
+          ]
+        }
+      ],
+      "refresh": "30s",
+      "schemaVersion": 39,
+      "tags": ["kafka", "data-pipeline", "messaging"],
+      "templating": {
+        "list": [
+          {
+            "current": { "selected": false, "text": "Prometheus", "value": "prometheus" },
+            "hide": 0,
+            "name": "datasource",
+            "options": [],
+            "query": "prometheus",
+            "type": "datasource"
+          }
+        ]
+      },
+      "time": { "from": "now-1h", "to": "now" },
+      "timezone": "browser",
+      "title": "Kafka & Data Pipeline",
+      "uid": "kafka-pipeline",
+      "version": 1
+    }

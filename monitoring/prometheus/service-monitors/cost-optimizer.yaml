@@ -1,0 +1,29 @@
+# =============================================================================
+# ServiceMonitor — Cost Optimizer
+# =============================================================================
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: cost-optimizer
+  namespace: self-healing
+  labels:
+    app.kubernetes.io/name: cost-optimizer
+    app.kubernetes.io/part-of: self-healing-infra
+    release: self-healing-monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cost-optimizer
+  namespaceSelector:
+    matchNames:
+      - self-healing
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
+      honorLabels: true
+      metricRelabelings:
+        - sourceLabels: [service]
+          targetLabel: service
+          replacement: cost-optimizer

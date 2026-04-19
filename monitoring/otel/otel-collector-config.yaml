@@ -1,0 +1,279 @@
+# =============================================================================
+# OpenTelemetry Collector — Gateway Configuration
+# Centralized collector: receives from agents, processes, exports to backends
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-config
+  namespace: observability
+  labels:
+    app: otel-collector
+    app.kubernetes.io/part-of: self-healing-infra
+data:
+  config.yaml: |
+    # =========================================================================
+    # Receivers — Ingest telemetry data
+    # =========================================================================
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+            max_recv_msg_size_mib: 16
+          http:
+            endpoint: 0.0.0.0:4318
+            cors:
+              allowed_origins:
+                - "https://*.self-healing.internal"
+
+      # Prometheus scraping for OTel Collector self-monitoring
+      prometheus:
+        config:
+          scrape_configs:
+            - job_name: otel-collector
+              scrape_interval: 30s
+              static_configs:
+                - targets: ["localhost:8888"]
+
+    # =========================================================================
+    # Processors — Transform and enrich telemetry
+    # =========================================================================
+    processors:
+      # Memory limiter to prevent OOM
+      memory_limiter:
+        check_interval: 5s
+        limit_mib: 800
+        spike_limit_mib: 200
+
+      # Batch processor for efficient export
+      batch:
+        send_batch_size: 1024
+        send_batch_max_size: 2048
+        timeout: 5s
+
+      # Resource detection — add K8s metadata
+      resourcedetection:
+        detectors: [env, system]
+        timeout: 5s
+        override: false
+
+      # K8s attributes processor
+      k8sattributes:
+        auth_type: "serviceAccount"
+        passthrough: false
+        extract:
+          metadata:
+            - k8s.pod.name
+            - k8s.pod.uid
+            - k8s.deployment.name
+            - k8s.namespace.name
+            - k8s.node.name
+            - k8s.pod.start_time
+            - k8s.statefulset.name
+            - k8s.daemonset.name
+          labels:
+            - tag_name: service.name
+              key: app.kubernetes.io/name
+              from: pod
+            - tag_name: service.version
+              key: app.kubernetes.io/version
+              from: pod
+        pod_association:
+          - sources:
+              - from: resource_attribute
+                name: k8s.pod.ip
+          - sources:
+              - from: resource_attribute
+                name: k8s.pod.uid
+          - sources:
+              - from: connection
+
+      # Add custom resource attributes
+      resource:
+        attributes:
+          - key: environment
+            value: production
+            action: upsert
+          - key: cluster
+            value: self-healing-prod
+            action: upsert
+          - key: platform
+            value: self-healing-infra
+            action: upsert
+
+      # Tail-based sampling for traces
+      tail_sampling:
+        decision_wait: 10s
+        num_traces: 100000
+        expected_new_traces_per_sec: 1000
+        policies:
+          # Always sample errors
+          - name: errors
+            type: status_code
+            status_code:
+              status_codes:
+                - ERROR
+          # Always sample slow requests (>2s)
+          - name: slow-requests
+            type: latency
+            latency:
+              threshold_ms: 2000
+          # Always sample healing-controller traces
+          - name: healing-traces
+            type: string_attribute
+            string_attribute:
+              key: service.name
+              values:
+                - healing-controller
+          # Always sample anomaly-detector traces
+          - name: anomaly-traces
+            type: string_attribute
+            string_attribute:
+              key: service.name
+              values:
+                - anomaly-detector
+          # Probabilistic sampling for everything else (10%)
+          - name: probabilistic
+            type: probabilistic
+            probabilistic:
+              sampling_percentage: 10
+
+      # Filter out noisy/internal spans
+      filter/traces:
+        error_mode: ignore
+        traces:
+          span:
+            - 'attributes["http.route"] == "/healthz"'
+            - 'attributes["http.route"] == "/readyz"'
+            - 'attributes["http.route"] == "/metrics"'
+
+      # Span metrics connector (generate RED metrics from traces)
+      # Configured as a connector below
+
+    # =========================================================================
+    # Connectors — Bridge between signal types
+    # =========================================================================
+    connectors:
+      spanmetrics:
+        histogram:
+          explicit:
+            buckets: [5ms, 10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2.5s, 5s, 10s]
+        dimensions:
+          - name: http.method
+          - name: http.status_code
+          - name: http.route
+          - name: service.name
+        exemplars:
+          enabled: true
+        metrics_flush_interval: 15s
+
+    # =========================================================================
+    # Exporters — Send telemetry to backends
+    # =========================================================================
+    exporters:
+      # Prometheus Remote Write — metrics to Prometheus
+      prometheusremotewrite:
+        endpoint: "http://prometheus-operated.monitoring.svc.cluster.local:9090/api/v1/write"
+        resource_to_telemetry_conversion:
+          enabled: true
+        retry_on_failure:
+          enabled: true
+          initial_interval: 5s
+          max_interval: 30s
+          max_elapsed_time: 300s
+
+      # OTLP/gRPC — traces to Tempo (or Jaeger)
+      otlp/traces:
+        endpoint: "tempo.observability.svc.cluster.local:4317"
+        tls:
+          insecure: true
+        retry_on_failure:
+          enabled: true
+          initial_interval: 5s
+          max_interval: 30s
+
+      # Elasticsearch — logs
+      elasticsearch:
+        endpoints:
+          - "https://elasticsearch-master.logging.svc.cluster.local:9200"
+        logs_index: "self-healing-otel"
+        tls:
+          insecure_skip_verify: true
+        retry:
+          enabled: true
+          initial_interval: 5s
+          max_interval: 30s
+        flush:
+          bytes: 5000000
+          interval: 5s
+
+      # Prometheus exporter — expose metrics endpoint for scraping
+      prometheus:
+        endpoint: "0.0.0.0:8889"
+        resource_to_telemetry_conversion:
+          enabled: true
+
+      # Debug exporter (reduced verbosity for production)
+      debug:
+        verbosity: basic
+        sampling_initial: 5
+        sampling_thereafter: 200
+
+    # =========================================================================
+    # Extensions
+    # =========================================================================
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+        path: "/"
+
+      zpages:
+        endpoint: 0.0.0.0:55679
+
+    # =========================================================================
+    # Service — Pipeline definitions
+    # =========================================================================
+    service:
+      extensions: [health_check, zpages]
+
+      telemetry:
+        logs:
+          level: info
+          encoding: json
+        metrics:
+          address: 0.0.0.0:8888
+          level: detailed
+
+      pipelines:
+        # Traces pipeline
+        traces:
+          receivers: [otlp]
+          processors:
+            - memory_limiter
+            - k8sattributes
+            - resource
+            - filter/traces
+            - tail_sampling
+            - batch
+          exporters: [otlp/traces, spanmetrics]
+
+        # Metrics pipeline (from OTLP + span metrics)
+        metrics:
+          receivers: [otlp, spanmetrics, prometheus]
+          processors:
+            - memory_limiter
+            - k8sattributes
+            - resource
+            - batch
+          exporters: [prometheusremotewrite, prometheus]
+
+        # Logs pipeline
+        logs:
+          receivers: [otlp]
+          processors:
+            - memory_limiter
+            - k8sattributes
+            - resource
+            - batch
+          exporters: [elasticsearch]

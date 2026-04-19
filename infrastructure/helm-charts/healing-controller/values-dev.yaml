@@ -1,0 +1,41 @@
+# ==============================================================================
+# healing-controller — Dev Environment Overrides
+# ==============================================================================
+
+replicaCount: 1
+
+image:
+  pullPolicy: Always
+
+autoscaling:
+  enabled: false
+
+podDisruptionBudget:
+  enabled: false
+
+topologySpreadConstraints: []
+
+leaderElection:
+  enabled: false
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+env:
+  ENVIRONMENT: "development"
+  LOG_LEVEL: "DEBUG"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka.self-healing.svc.cluster.local:9092"
+  POSTGRES_HOST: "postgresql.self-healing.svc.cluster.local"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "self_healing"
+  REDIS_HOST: "redis.self-healing.svc.cluster.local"
+  REDIS_PORT: "6379"
+  LEADER_ELECTION_ENABLED: "false"
+  MAX_CONCURRENT_HEALINGS: "2"
+  HEALING_TIMEOUT_SECONDS: "120"
+  DRY_RUN: "true"

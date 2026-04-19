@@ -1,0 +1,270 @@
+# =============================================================================
+# PrometheusRule — Recording Rules
+# Pre-computes expensive queries for dashboards and alert efficiency
+# =============================================================================
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: recording-rules
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: self-healing-infra
+    release: self-healing-monitoring
+    prometheus: self-healing
+    role: recording-rules
+spec:
+  groups:
+    # =========================================================================
+    # Service Request Rate & Error Rate Recording Rules
+    # =========================================================================
+    - name: service:http:recording
+      interval: 30s
+      rules:
+        # --- Request Rate (per service) ---
+        - record: service:http_requests:rate5m
+          expr: |
+            sum by (service) (rate(http_requests_total[5m]))
+
+        - record: service:http_requests:rate1h
+          expr: |
+            sum by (service) (rate(http_requests_total[1h]))
+
+        # --- Error Rate (per service) ---
+        - record: service:http_errors:rate5m
+          expr: |
+            sum by (service) (rate(http_requests_total{status=~"5.."}[5m]))
+
+        - record: service:http_error_ratio:rate5m
+          expr: |
+            (
+              service:http_errors:rate5m
+              /
+              service:http_requests:rate5m
+            )
+
+        - record: service:http_error_ratio:rate1h
+          expr: |
+            (
+              sum by (service) (rate(http_requests_total{status=~"5.."}[1h]))
+              /
+              sum by (service) (rate(http_requests_total[1h]))
+            )
+
+        # --- Request Rate by status code class ---
+        - record: service:http_requests_by_code:rate5m
+          expr: |
+            sum by (service, code) (
+              label_replace(
+                rate(http_requests_total[5m]),
+                "code", "${1}xx", "status", "(.).*"
+              )
+            )
+
+    # =========================================================================
+    # Latency Recording Rules
+    # =========================================================================
+    - name: service:latency:recording
+      interval: 30s
+      rules:
+        - record: service:http_request_duration_seconds:p50
+          expr: |
+            histogram_quantile(0.50,
+              sum by (service, le) (rate(http_request_duration_seconds_bucket[5m]))
+            )
+
+        - record: service:http_request_duration_seconds:p90
+          expr: |
+            histogram_quantile(0.90,
+              sum by (service, le) (rate(http_request_duration_seconds_bucket[5m]))
+            )
+
+        - record: service:http_request_duration_seconds:p99
+          expr: |
+            histogram_quantile(0.99,
+              sum by (service, le) (rate(http_request_duration_seconds_bucket[5m]))
+            )
+
+    # =========================================================================
+    # SLO Recording Rules — Error Budget Burns
+    # =========================================================================
+    - name: slo:recording
+      interval: 60s
+      rules:
+        # --- Availability SLO: 99.95% (target) ---
+        # Error budget = 0.05% = 0.0005
+        # 30-day error budget in seconds: 30 * 86400 * 0.0005 = 1296s
+
+        # 1h burn rate — fast burn for pages
+        - record: slo:service_availability:error_budget_burn:rate1h
+          expr: |
+            1 - (
+              sum by (service) (rate(http_requests_total{status!~"5.."}[1h]))
+              /
+              sum by (service) (rate(http_requests_total[1h]))
+            )
+
+        # 6h burn rate — slow burn for tickets
+        - record: slo:service_availability:error_budget_burn:rate6h
+          expr: |
+            1 - (
+              sum by (service) (rate(http_requests_total{status!~"5.."}[6h]))
+              /
+              sum by (service) (rate(http_requests_total[6h]))
+            )
+
+        # 24h burn rate — trailing
+        - record: slo:service_availability:error_budget_burn:rate24h
+          expr: |
+            1 - (
+              sum by (service) (rate(http_requests_total{status!~"5.."}[24h]))
+              /
+              sum by (service) (rate(http_requests_total[24h]))
+            )
+
+        # 30d burn rate — monthly
+        - record: slo:service_availability:error_budget_burn:rate30d
+          expr: |
+            1 - (
+              sum by (service) (rate(http_requests_total{status!~"5.."}[30d]))
+              /
+              sum by (service) (rate(http_requests_total[30d]))
+            )
+
+        # Remaining error budget (0-1, where 1 = full budget, 0 = exhausted)
+        - record: slo:service_availability:error_budget_remaining
+          expr: |
+            1 - (
+              slo:service_availability:error_budget_burn:rate30d / 0.0005
+            )
+
+    # =========================================================================
+    # SLO Alerts (Multi-Window Multi-Burn-Rate)
+    # =========================================================================
+    - name: slo:alerts
+      interval: 60s
+      rules:
+        # Page: 1h burn > 14.4x AND 5m burn > 14.4x (2% budget burn in 1h)
+        - alert: SLOErrorBudgetFastBurn
+          expr: |
+            slo:service_availability:error_budget_burn:rate1h > (14.4 * 0.0005)
+              and
+            (
+              1 - (
+                sum by (service) (rate(http_requests_total{status!~"5.."}[5m]))
+                /
+                sum by (service) (rate(http_requests_total[5m]))
+              )
+            ) > (14.4 * 0.0005)
+          for: 2m
+          labels:
+            severity: critical
+            team: platform
+            category: slo
+          annotations:
+            summary: "SLO Fast Burn: {{ $labels.service }} burning error budget at 14.4x rate"
+            description: "At this rate, the entire monthly error budget will be exhausted in ~5 hours."
+
+        # Ticket: 6h burn > 6x AND 30m burn > 6x (5% budget burn in 6h)
+        - alert: SLOErrorBudgetSlowBurn
+          expr: |
+            slo:service_availability:error_budget_burn:rate6h > (6 * 0.0005)
+              and
+            (
+              1 - (
+                sum by (service) (rate(http_requests_total{status!~"5.."}[30m]))
+                /
+                sum by (service) (rate(http_requests_total[30m]))
+              )
+            ) > (6 * 0.0005)
+          for: 15m
+          labels:
+            severity: warning
+            team: platform
+            category: slo
+          annotations:
+            summary: "SLO Slow Burn: {{ $labels.service }} burning error budget at 6x rate"
+            description: "At this rate, the monthly error budget will be exhausted in ~5 days."
+
+        # Error budget exhaustion alert
+        - alert: SLOErrorBudgetExhausted
+          expr: |
+            slo:service_availability:error_budget_remaining < 0
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+            category: slo
+          annotations:
+            summary: "SLO Error Budget EXHAUSTED for {{ $labels.service }}"
+            description: "Monthly error budget is fully consumed. All errors from this point violate the SLO."
+
+    # =========================================================================
+    # Self-Healing System Recording Rules
+    # =========================================================================
+    - name: self-healing:recording
+      interval: 30s
+      rules:
+        # Healing action success rate
+        - record: self_healing:action_success_rate:rate5m
+          expr: |
+            (
+              sum by (action_type) (rate(healing_actions_total{status="success"}[5m]))
+              /
+              sum by (action_type) (rate(healing_actions_total[5m]))
+            )
+
+        # Healing action rate per service
+        - record: self_healing:actions_per_service:rate5m
+          expr: |
+            sum by (target_service, action_type) (rate(healing_actions_total[5m]))
+
+        # Average healing duration by action type
+        - record: self_healing:action_duration:p99
+          expr: |
+            histogram_quantile(0.99,
+              sum by (action_type, le) (rate(healing_action_duration_seconds_bucket[5m]))
+            )
+
+        # Anomaly detection rate
+        - record: self_healing:anomaly_detection:rate5m
+          expr: |
+            sum by (anomaly_type) (rate(anomaly_detections_total[5m]))
+
+        # Pipeline e2e latency percentiles
+        - record: self_healing:pipeline_e2e:p99
+          expr: |
+            histogram_quantile(0.99,
+              sum by (le) (rate(healing_pipeline_e2e_duration_seconds_bucket[5m]))
+            )
+
+    # =========================================================================
+    # Resource Usage Recording Rules
+    # =========================================================================
+    - name: resource:recording
+      interval: 60s
+      rules:
+        - record: namespace:container_cpu_usage:sum
+          expr: |
+            sum by (namespace) (rate(container_cpu_usage_seconds_total{namespace=~"self-healing|monitoring|logging"}[5m]))
+
+        - record: namespace:container_memory_working_set:sum
+          expr: |
+            sum by (namespace) (container_memory_working_set_bytes{namespace=~"self-healing|monitoring|logging"})
+
+        - record: service:container_cpu_usage:sum
+          expr: |
+            sum by (pod) (
+              label_replace(
+                rate(container_cpu_usage_seconds_total{namespace="self-healing"}[5m]),
+                "service", "$1", "pod", "(.*)-[a-z0-9]+-[a-z0-9]+"
+              )
+            )
+
+        - record: service:container_memory_working_set:sum
+          expr: |
+            sum by (pod) (
+              label_replace(
+                container_memory_working_set_bytes{namespace="self-healing"},
+                "service", "$1", "pod", "(.*)-[a-z0-9]+-[a-z0-9]+"
+              )
+            )

@@ -1,0 +1,242 @@
+# =============================================================================
+# Grafana Dashboard ConfigMap — Self-Healing Operations
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-self-healing-ops
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/part-of: self-healing-infra
+data:
+  self-healing-operations.json: |
+    {
+      "description": "Self-healing pipeline operations — anomaly detection, healing actions, safety guardrails",
+      "editable": true,
+      "graphTooltip": 1,
+      "id": null,
+      "links": [
+        { "title": "System Overview", "url": "/d/system-overview/system-overview", "type": "link" },
+        { "title": "Anomaly Detection", "url": "/d/anomaly-detection/anomaly-detection", "type": "link" }
+      ],
+      "panels": [
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+          "id": 300,
+          "title": "🔄 Healing Pipeline Overview",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "green", "value": null }] } } },
+          "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
+          "id": 1,
+          "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+          "title": "Anomalies Detected (5m)",
+          "type": "stat",
+          "targets": [{ "expr": "sum(rate(anomaly_detections_total[5m])) * 300", "legendFormat": "" }]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "green", "value": null }] } } },
+          "gridPos": { "h": 4, "w": 4, "x": 4, "y": 1 },
+          "id": 2,
+          "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+          "title": "Healing Actions (5m)",
+          "type": "stat",
+          "targets": [{ "expr": "sum(rate(healing_actions_total[5m])) * 300", "legendFormat": "" }]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 1, "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "red", "value": null }, { "color": "yellow", "value": 0.7 }, { "color": "green", "value": 0.9 }] } } },
+          "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
+          "id": 3,
+          "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+          "title": "Healing Success Rate",
+          "type": "stat",
+          "targets": [{ "expr": "sum(rate(healing_actions_total{status=\"success\"}[1h])) / sum(rate(healing_actions_total[1h]))", "legendFormat": "" }]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "s", "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 60 }, { "color": "red", "value": 120 }] } } },
+          "gridPos": { "h": 4, "w": 4, "x": 12, "y": 1 },
+          "id": 4,
+          "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+          "title": "Pipeline E2E P99",
+          "type": "stat",
+          "targets": [{ "expr": "self_healing:pipeline_e2e:p99", "legendFormat": "" }]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } } },
+          "gridPos": { "h": 4, "w": 4, "x": 16, "y": 1 },
+          "id": 5,
+          "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } },
+          "title": "Circuit Breakers Open",
+          "type": "stat",
+          "targets": [{ "expr": "count(healing_circuit_breaker_state{state=\"open\"} == 1) or vector(0)", "legendFormat": "" }]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } } },
+          "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
+          "id": 6,
+          "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+          "title": "Rollbacks (1h)",
+          "type": "stat",
+          "targets": [{ "expr": "sum(increase(healing_rollbacks_total[1h])) or vector(0)", "legendFormat": "" }]
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 },
+          "id": 301,
+          "title": "📊 Healing Actions Breakdown",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "ops", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2, "fillOpacity": 15 } } },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+          "id": 7,
+          "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum", "mean", "max"] }, "tooltip": { "mode": "multi" } },
+          "title": "Healing Actions by Type",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "sum by (action_type) (rate(healing_actions_total[5m]))", "legendFormat": "{{ action_type }}" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "ops", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2, "fillOpacity": 15 } } },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+          "id": 8,
+          "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum", "mean", "max"] }, "tooltip": { "mode": "multi" } },
+          "title": "Healing Actions by Target Service",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "sum by (target_service) (rate(healing_actions_total[5m]))", "legendFormat": "{{ target_service }}" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "ops", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2, "fillOpacity": 15, "stacking": { "mode": "normal" } } } },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+          "id": 9,
+          "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum"] }, "tooltip": { "mode": "multi" } },
+          "title": "Healing Actions by Status",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "sum by (status) (rate(healing_actions_total[5m]))", "legendFormat": "{{ status }}" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "s", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2, "fillOpacity": 10 } } },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
+          "id": 10,
+          "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi" } },
+          "title": "Healing Action Duration (P99 by Type)",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "self_healing:action_duration:p99", "legendFormat": "{{ action_type }}" }
+          ]
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 22 },
+          "id": 302,
+          "title": "🛡️ Safety Guardrails",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2, "fillOpacity": 10 } } },
+          "gridPos": { "h": 8, "w": 8, "x": 0, "y": 23 },
+          "id": 11,
+          "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+          "title": "Circuit Breaker State by Service",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "healing_circuit_breaker_state{state=\"open\"}", "legendFormat": "OPEN: {{ target_service }}" },
+            { "expr": "healing_circuit_breaker_state{state=\"half_open\"}", "legendFormat": "HALF-OPEN: {{ target_service }}" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2, "fillOpacity": 10 } } },
+          "gridPos": { "h": 8, "w": 8, "x": 8, "y": 23 },
+          "id": 12,
+          "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+          "title": "Circuit Breaker Trips (Rate)",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "sum by (target_service) (rate(healing_circuit_breaker_trips_total[5m]))", "legendFormat": "{{ target_service }}" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2, "fillOpacity": 10 } } },
+          "gridPos": { "h": 8, "w": 8, "x": 16, "y": 23 },
+          "id": 13,
+          "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+          "title": "Concurrent Healing Actions (Cascade Detection)",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "count(count by (target_service) (rate(healing_actions_total[5m]) > 0))", "legendFormat": "services under healing" }
+          ]
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 31 },
+          "id": 303,
+          "title": "📋 Recent Healing Actions",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": { "color": { "mode": "thresholds" } },
+            "overrides": [
+              { "matcher": { "id": "byName", "options": "Success Rate" }, "properties": [{ "id": "unit", "value": "percentunit" }, { "id": "thresholds", "value": { "steps": [{ "color": "red", "value": null }, { "color": "yellow", "value": 0.7 }, { "color": "green", "value": 0.9 }] } }] },
+              { "matcher": { "id": "byName", "options": "P99 Duration" }, "properties": [{ "id": "unit", "value": "s" }] }
+            ]
+          },
+          "gridPos": { "h": 8, "w": 24, "x": 0, "y": 32 },
+          "id": 14,
+          "options": { "showHeader": true, "sortBy": [{ "displayName": "Actions/s", "desc": true }] },
+          "title": "Healing Actions Summary by Service",
+          "type": "table",
+          "targets": [
+            { "expr": "self_healing:actions_per_service:rate5m", "legendFormat": "", "format": "table", "instant": true },
+            { "expr": "self_healing:action_success_rate:rate5m", "legendFormat": "", "format": "table", "instant": true },
+            { "expr": "self_healing:action_duration:p99", "legendFormat": "", "format": "table", "instant": true }
+          ],
+          "transformations": [
+            { "id": "merge", "options": {} },
+            { "id": "organize", "options": { "renameByName": { "target_service": "Service", "action_type": "Action Type", "Value #A": "Actions/s", "Value #B": "Success Rate", "Value #C": "P99 Duration" } } }
+          ]
+        }
+      ],
+      "refresh": "30s",
+      "schemaVersion": 39,
+      "tags": ["self-healing", "operations", "healing"],
+      "templating": {
+        "list": [
+          {
+            "current": { "selected": false, "text": "Prometheus", "value": "prometheus" },
+            "hide": 0,
+            "name": "datasource",
+            "options": [],
+            "query": "prometheus",
+            "type": "datasource"
+          }
+        ]
+      },
+      "time": { "from": "now-3h", "to": "now" },
+      "timezone": "browser",
+      "title": "Self-Healing Operations",
+      "uid": "self-healing-ops",
+      "version": 1
+    }

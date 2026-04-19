@@ -1,0 +1,78 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: self-healing-infra
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: Self-Healing Cloud Infrastructure Platform
+
+  # Source repositories
+  sourceRepos:
+    - "https://github.com/*/self-healing-infra.git"
+
+  # Destination clusters and namespaces
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: self-healing
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
+    - server: https://kubernetes.default.svc
+      namespace: logging
+
+  # Allowed cluster-scoped resources
+  clusterResourceWhitelist:
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+
+  # Allowed namespace-scoped resources
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Secret
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: apps
+      kind: StatefulSet
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+    - group: policy
+      kind: PodDisruptionBudget
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+    - group: coordination.k8s.io
+      kind: Lease
+
+  # Orphaned resources monitoring
+  orphanedResources:
+    warn: true
+
+  # Roles
+  roles:
+    - name: admin
+      description: Full access to self-healing-infra project
+      policies:
+        - p, proj:self-healing-infra:admin, applications, *, self-healing-infra/*, allow
+      groups:
+        - platform-engineering
+
+    - name: read-only
+      description: Read-only access to self-healing-infra project
+      policies:
+        - p, proj:self-healing-infra:read-only, applications, get, self-healing-infra/*, allow
+      groups:
+        - developers

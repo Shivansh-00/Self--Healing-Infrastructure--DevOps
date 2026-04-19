@@ -1,0 +1,36 @@
+# ==============================================================================
+# Network Policy — Allow Prometheus Scraping
+# ==============================================================================
+# Permits the Prometheus server (in the monitoring namespace) to scrape
+# /metrics endpoints on all service pods.
+# ==============================================================================
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-monitoring-ingress
+  namespace: self-healing
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: self-healing-infra
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 8000
+        - protocol: TCP
+          port: 8001
+        - protocol: TCP
+          port: 8002
+        - protocol: TCP
+          port: 8003
+        - protocol: TCP
+          port: 8004
+        - protocol: TCP
+          port: 8005

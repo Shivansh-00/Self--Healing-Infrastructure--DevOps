@@ -1,0 +1,59 @@
+{{- if .Values.webhook.enabled }}
+---
+# ValidatingWebhookConfiguration for HealingPolicy CRD validation
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: {{ include "healing-controller.fullname" . }}-healingpolicy
+  labels:
+    {{- include "healing-controller.labels" . | nindent 4 }}
+  {{- if .Values.webhook.certManager }}
+  annotations:
+    cert-manager.io/inject-ca-from: {{ .Release.Namespace }}/{{ include "healing-controller.fullname" . }}-webhook
+  {{- end }}
+webhooks:
+  - name: validate.healingpolicy.selfhealing.io
+    admissionReviewVersions: ["v1", "v1beta1"]
+    sideEffects: None
+    timeoutSeconds: {{ .Values.webhook.timeoutSeconds | default 10 }}
+    failurePolicy: {{ .Values.webhook.failurePolicy | default "Fail" }}
+    matchPolicy: Equivalent
+    clientConfig:
+      service:
+        name: {{ include "healing-controller.fullname" . }}
+        namespace: {{ .Release.Namespace }}
+        path: /webhook/validate
+        port: {{ .Values.service.port }}
+      {{- if not .Values.webhook.certManager }}
+      {{- if .Values.webhook.caBundle }}
+      caBundle: {{ .Values.webhook.caBundle }}
+      {{- end }}
+      {{- end }}
+    rules:
+      - apiGroups: ["selfhealing.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["healingpolicies"]
+        scope: "Namespaced"
+    namespaceSelector:
+      matchLabels:
+        selfhealing.io/webhook: "enabled"
+{{- if .Values.webhook.certManager }}
+---
+# Certificate for webhook TLS (requires cert-manager)
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "healing-controller.fullname" . }}-webhook
+  labels:
+    {{- include "healing-controller.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "healing-controller.fullname" . }}-webhook-tls
+  dnsNames:
+    - {{ include "healing-controller.fullname" . }}.{{ .Release.Namespace }}.svc
+    - {{ include "healing-controller.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local
+  issuerRef:
+    name: {{ .Values.webhook.issuerRef.name | default "selfsigned-issuer" }}
+    kind: {{ .Values.webhook.issuerRef.kind | default "ClusterIssuer" }}
+{{- end }}
+{{- end }}

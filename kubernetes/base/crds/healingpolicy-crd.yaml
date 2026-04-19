@@ -1,0 +1,251 @@
+---
+# HealingPolicy Custom Resource Definition
+# Defines the schema for declarative healing policies that the
+# self-healing operator watches and reconciles.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: healingpolicies.selfhealing.io
+  labels:
+    app.kubernetes.io/part-of: self-healing-infra
+    app.kubernetes.io/component: healing-controller
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.14.0
+spec:
+  group: selfhealing.io
+  names:
+    kind: HealingPolicy
+    listKind: HealingPolicyList
+    plural: healingpolicies
+    singular: healingpolicy
+    shortNames:
+      - hp
+      - hpol
+    categories:
+      - selfhealing
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required:
+            - spec
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+              required:
+                - trigger
+                - action
+              properties:
+                description:
+                  description: Human-readable description of this policy.
+                  type: string
+                  maxLength: 512
+                enabled:
+                  description: Whether this policy is actively evaluated.
+                  type: boolean
+                  default: true
+                priority:
+                  description: >-
+                    Policy evaluation priority (lower = higher priority).
+                    Range 1-1000; default 500.
+                  type: integer
+                  minimum: 1
+                  maximum: 1000
+                  default: 500
+                dryRun:
+                  description: >-
+                    When true, actions are simulated but not executed.
+                    New policies should start in dry-run for 24h.
+                  type: boolean
+                  default: false
+                dryRunUntil:
+                  description: >-
+                    ISO 8601 timestamp after which dry-run is automatically
+                    disabled and the policy becomes live.
+                  type: string
+                  format: date-time
+                trigger:
+                  description: Conditions under which this policy fires.
+                  type: object
+                  required:
+                    - anomalyType
+                  properties:
+                    anomalyType:
+                      description: The anomaly type to match.
+                      type: string
+                      enum:
+                        - HIGH_ERROR_RATE
+                        - HIGH_LATENCY
+                        - HIGH_CPU
+                        - HIGH_MEMORY
+                        - DISK_PRESSURE
+                        - CONNECTION_SPIKE
+                        - TRAFFIC_ANOMALY
+                        - OOM_PREDICTED
+                        - CUSTOM
+                    severity:
+                      description: >-
+                        Severities to match. Empty list matches all.
+                      type: array
+                      items:
+                        type: string
+                        enum:
+                          - critical
+                          - warning
+                          - info
+                      default: []
+                    targetServices:
+                      description: >-
+                        Service names to match. ["*"] matches everything.
+                      type: array
+                      items:
+                        type: string
+                      default:
+                        - "*"
+                    minConfidence:
+                      description: >-
+                        Minimum anomaly detection confidence (0.0-1.0).
+                      type: number
+                      minimum: 0.0
+                      maximum: 1.0
+                      default: 0.7
+                action:
+                  description: Remediation action to execute.
+                  type: object
+                  required:
+                    - type
+                  properties:
+                    type:
+                      description: The action type to execute.
+                      type: string
+                      enum:
+                        - restart_pod
+                        - rollback
+                        - scale_up
+                        - scale_down
+                        - drain_node
+                        - toggle_feature
+                        - notify
+                    params:
+                      description: Action-specific parameters.
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                    runbook:
+                      description: >-
+                        Name of a multi-step runbook to execute instead
+                        of a single action. Overrides `type` when set.
+                      type: string
+                safety:
+                  description: Safety constraints for this policy.
+                  type: object
+                  properties:
+                    maxActionsPerHour:
+                      description: Max executions of this policy per hour.
+                      type: integer
+                      minimum: 1
+                      maximum: 100
+                      default: 5
+                    cooldownPeriod:
+                      description: >-
+                        Minimum wait between consecutive executions.
+                        Format: "5m", "1h", "300s".
+                      type: string
+                      default: "5m"
+                      pattern: "^[0-9]+(s|m|h)$"
+                    blastRadiusPercent:
+                      description: >-
+                        Max percentage of instances affected concurrently.
+                      type: integer
+                      minimum: 1
+                      maximum: 100
+                      default: 25
+                    circuitBreakerThreshold:
+                      description: >-
+                        Open circuit breaker after N consecutive failures.
+                      type: integer
+                      minimum: 1
+                      maximum: 50
+                      default: 3
+                    requireApproval:
+                      description: >-
+                        If true, the action is queued for human approval
+                        instead of being executed automatically.
+                      type: boolean
+                      default: false
+            status:
+              description: Operator-managed status sub-resource.
+              type: object
+              properties:
+                phase:
+                  description: Current lifecycle phase of the policy.
+                  type: string
+                  enum:
+                    - Pending
+                    - DryRun
+                    - Active
+                    - Disabled
+                    - Error
+                lastEvaluated:
+                  description: Timestamp of last anomaly evaluation.
+                  type: string
+                  format: date-time
+                lastTriggered:
+                  description: Timestamp of last action execution.
+                  type: string
+                  format: date-time
+                totalExecutions:
+                  description: Total number of action executions.
+                  type: integer
+                  default: 0
+                successCount:
+                  description: Number of successful executions.
+                  type: integer
+                  default: 0
+                failureCount:
+                  description: Number of failed executions.
+                  type: integer
+                  default: 0
+                circuitBreakerOpen:
+                  description: Whether circuit breaker is currently open.
+                  type: boolean
+                  default: false
+                message:
+                  description: Human-readable status message.
+                  type: string
+                observedGeneration:
+                  description: Last generation observed by the operator.
+                  type: integer
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Anomaly
+          type: string
+          jsonPath: .spec.trigger.anomalyType
+        - name: Action
+          type: string
+          jsonPath: .spec.action.type
+        - name: Priority
+          type: integer
+          jsonPath: .spec.priority
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Executions
+          type: integer
+          jsonPath: .status.totalExecutions
+        - name: Enabled
+          type: boolean
+          jsonPath: .spec.enabled
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp

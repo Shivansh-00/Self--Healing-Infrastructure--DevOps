@@ -1,0 +1,61 @@
+{{- if .Values.rbac.create -}}
+# ClusterRole for managing Chaos Mesh custom resources
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "chaos-engine.fullname" . }}-chaos-manager
+  labels:
+    {{- include "chaos-engine.labels" . | nindent 4 }}
+rules:
+  # Chaos Mesh CRDs — full lifecycle management
+  - apiGroups: ["chaos-mesh.org"]
+    resources:
+      - podchaos
+      - networkchaos
+      - stresschaos
+      - dnschaos
+      - httpchaos
+      - workflows
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Read deployments and pods for steady-state checks
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods", "services", "events"]
+    verbs: ["get", "list", "watch"]
+---
+# Bind to chaos-testing namespace (where Chaos Mesh CRDs are applied)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "chaos-engine.fullname" . }}-chaos-binding
+  namespace: {{ .Values.rbac.chaosNamespace }}
+  labels:
+    {{- include "chaos-engine.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "chaos-engine.fullname" . }}-chaos-manager
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "chaos-engine.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Bind to self-healing namespace (for deployment/pod reads)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "chaos-engine.fullname" . }}-workload-binding
+  namespace: self-healing
+  labels:
+    {{- include "chaos-engine.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "chaos-engine.fullname" . }}-chaos-manager
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "chaos-engine.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

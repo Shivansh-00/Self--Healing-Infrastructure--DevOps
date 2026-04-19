@@ -1,0 +1,311 @@
+# =============================================================================
+# Elasticsearch — Index Templates for Self-Healing Infrastructure Logs
+# Applied via Elasticsearch API during setup
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: elasticsearch-index-templates
+  namespace: logging
+  labels:
+    app.kubernetes.io/part-of: self-healing-infra
+    app.kubernetes.io/component: logging
+data:
+  # -------------------------------------------------------------------------
+  # Index Template: Self-Healing Application Logs
+  # Matches: self-healing-YYYY.MM.DD
+  # -------------------------------------------------------------------------
+  self-healing-logs-template.json: |
+    {
+      "index_patterns": ["self-healing-*"],
+      "template": {
+        "settings": {
+          "index": {
+            "number_of_shards": 3,
+            "number_of_replicas": 1,
+            "refresh_interval": "5s",
+            "lifecycle": {
+              "name": "self-healing-logs-policy",
+              "rollover_alias": "self-healing"
+            },
+            "codec": "best_compression",
+            "query": {
+              "default_field": ["message", "log", "service", "level"]
+            },
+            "sort": {
+              "field": ["@timestamp"],
+              "order": ["desc"]
+            }
+          }
+        },
+        "mappings": {
+          "dynamic_templates": [
+            {
+              "strings_as_keywords": {
+                "match_mapping_type": "string",
+                "mapping": {
+                  "type": "keyword",
+                  "ignore_above": 1024
+                }
+              }
+            }
+          ],
+          "properties": {
+            "@timestamp": {
+              "type": "date",
+              "format": "strict_date_optional_time||epoch_millis"
+            },
+            "message": {
+              "type": "text",
+              "fields": {
+                "keyword": {
+                  "type": "keyword",
+                  "ignore_above": 2048
+                }
+              }
+            },
+            "level": {
+              "type": "keyword"
+            },
+            "service": {
+              "type": "keyword"
+            },
+            "namespace": {
+              "type": "keyword"
+            },
+            "pod": {
+              "type": "keyword"
+            },
+            "container": {
+              "type": "keyword"
+            },
+            "cluster": {
+              "type": "keyword"
+            },
+            "environment": {
+              "type": "keyword"
+            },
+            "pipeline_stage": {
+              "type": "keyword"
+            },
+            "trace_id": {
+              "type": "keyword"
+            },
+            "span_id": {
+              "type": "keyword"
+            },
+            "request_id": {
+              "type": "keyword"
+            },
+            "log_processed": {
+              "type": "object",
+              "enabled": true
+            },
+            "anomaly_type": {
+              "type": "keyword"
+            },
+            "confidence": {
+              "type": "float"
+            },
+            "action_type": {
+              "type": "keyword"
+            },
+            "action_status": {
+              "type": "keyword"
+            },
+            "target_service": {
+              "type": "keyword"
+            },
+            "duration_ms": {
+              "type": "long"
+            },
+            "status_code": {
+              "type": "integer"
+            },
+            "response_time_ms": {
+              "type": "float"
+            },
+            "method": {
+              "type": "keyword"
+            },
+            "path": {
+              "type": "keyword",
+              "fields": {
+                "text": {
+                  "type": "text"
+                }
+              }
+            },
+            "client_ip": {
+              "type": "ip"
+            },
+            "error": {
+              "type": "object",
+              "properties": {
+                "message": {
+                  "type": "text"
+                },
+                "type": {
+                  "type": "keyword"
+                },
+                "stack_trace": {
+                  "type": "text",
+                  "index": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "priority": 200,
+      "composed_of": [],
+      "_meta": {
+        "description": "Index template for self-healing infrastructure application logs",
+        "managed_by": "self-healing-infra"
+      }
+    }
+
+  # -------------------------------------------------------------------------
+  # Index Template: System/Host Logs
+  # Matches: self-healing-system-YYYY.MM.DD
+  # -------------------------------------------------------------------------
+  system-logs-template.json: |
+    {
+      "index_patterns": ["self-healing-system-*"],
+      "template": {
+        "settings": {
+          "index": {
+            "number_of_shards": 2,
+            "number_of_replicas": 1,
+            "refresh_interval": "10s",
+            "lifecycle": {
+              "name": "system-logs-policy",
+              "rollover_alias": "self-healing-system"
+            },
+            "codec": "best_compression"
+          }
+        },
+        "mappings": {
+          "properties": {
+            "@timestamp": {
+              "type": "date"
+            },
+            "message": {
+              "type": "text",
+              "fields": {
+                "keyword": {
+                  "type": "keyword",
+                  "ignore_above": 2048
+                }
+              }
+            },
+            "SYSTEMD_UNIT": {
+              "type": "keyword"
+            },
+            "HOSTNAME": {
+              "type": "keyword"
+            },
+            "PRIORITY": {
+              "type": "integer"
+            },
+            "SYSLOG_IDENTIFIER": {
+              "type": "keyword"
+            },
+            "PID": {
+              "type": "keyword"
+            }
+          }
+        }
+      },
+      "priority": 150,
+      "_meta": {
+        "description": "Index template for system/host-level logs",
+        "managed_by": "self-healing-infra"
+      }
+    }
+
+  # -------------------------------------------------------------------------
+  # Index Template: Healing Actions Audit Trail
+  # Matches: healing-audit-YYYY.MM.DD
+  # -------------------------------------------------------------------------
+  healing-audit-template.json: |
+    {
+      "index_patterns": ["healing-audit-*"],
+      "template": {
+        "settings": {
+          "index": {
+            "number_of_shards": 2,
+            "number_of_replicas": 2,
+            "refresh_interval": "1s",
+            "lifecycle": {
+              "name": "healing-audit-policy",
+              "rollover_alias": "healing-audit"
+            },
+            "codec": "best_compression"
+          }
+        },
+        "mappings": {
+          "properties": {
+            "@timestamp": {
+              "type": "date"
+            },
+            "action_id": {
+              "type": "keyword"
+            },
+            "action_type": {
+              "type": "keyword"
+            },
+            "target_service": {
+              "type": "keyword"
+            },
+            "target_resource": {
+              "type": "keyword"
+            },
+            "anomaly_id": {
+              "type": "keyword"
+            },
+            "anomaly_type": {
+              "type": "keyword"
+            },
+            "anomaly_confidence": {
+              "type": "float"
+            },
+            "action_status": {
+              "type": "keyword"
+            },
+            "execution_duration_ms": {
+              "type": "long"
+            },
+            "rollback_performed": {
+              "type": "boolean"
+            },
+            "rollback_reason": {
+              "type": "text"
+            },
+            "operator": {
+              "type": "keyword"
+            },
+            "approval_status": {
+              "type": "keyword"
+            },
+            "pre_state": {
+              "type": "object",
+              "enabled": false
+            },
+            "post_state": {
+              "type": "object",
+              "enabled": false
+            },
+            "metadata": {
+              "type": "object",
+              "enabled": true
+            }
+          }
+        }
+      },
+      "priority": 250,
+      "_meta": {
+        "description": "Audit trail index for all self-healing actions (compliance/forensics)",
+        "managed_by": "self-healing-infra"
+      }
+    }

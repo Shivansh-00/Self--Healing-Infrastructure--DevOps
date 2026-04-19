@@ -1,0 +1,29 @@
+# =============================================================================
+# ServiceMonitor — Healing Controller
+# =============================================================================
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: healing-controller
+  namespace: self-healing
+  labels:
+    app.kubernetes.io/name: healing-controller
+    app.kubernetes.io/part-of: self-healing-infra
+    release: self-healing-monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: healing-controller
+  namespaceSelector:
+    matchNames:
+      - self-healing
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s
+      honorLabels: true
+      metricRelabelings:
+        - sourceLabels: [service]
+          targetLabel: service
+          replacement: healing-controller

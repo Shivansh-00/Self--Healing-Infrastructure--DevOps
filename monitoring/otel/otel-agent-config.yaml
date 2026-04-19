@@ -1,0 +1,102 @@
+# =============================================================================
+# OpenTelemetry Collector — Agent Configuration (DaemonSet)
+# Per-node agent: receives local OTLP, forwards to gateway collector
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-agent-config
+  namespace: observability
+  labels:
+    app: otel-collector-agent
+    app.kubernetes.io/part-of: self-healing-infra
+data:
+  agent-config.yaml: |
+    # =========================================================================
+    # Receivers
+    # =========================================================================
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+
+    # =========================================================================
+    # Processors — Lightweight processing on the agent
+    # =========================================================================
+    processors:
+      memory_limiter:
+        check_interval: 5s
+        limit_mib: 400
+        spike_limit_mib: 100
+
+      batch:
+        send_batch_size: 512
+        timeout: 2s
+
+      resourcedetection:
+        detectors: [env, system]
+        timeout: 5s
+        override: false
+
+      # Add node-level metadata
+      resource:
+        attributes:
+          - key: k8s.node.name
+            from_attribute: host.name
+            action: upsert
+
+    # =========================================================================
+    # Exporters — Forward to gateway collector
+    # =========================================================================
+    exporters:
+      otlp:
+        endpoint: "otel-collector.observability.svc.cluster.local:4317"
+        tls:
+          insecure: true
+        retry_on_failure:
+          enabled: true
+          initial_interval: 5s
+          max_interval: 30s
+        sending_queue:
+          enabled: true
+          num_consumers: 4
+          queue_size: 1000
+
+    # =========================================================================
+    # Extensions
+    # =========================================================================
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+
+    # =========================================================================
+    # Service — Pipelines (agent simply forwards to gateway)
+    # =========================================================================
+    service:
+      extensions: [health_check]
+
+      telemetry:
+        logs:
+          level: warn
+          encoding: json
+        metrics:
+          address: 0.0.0.0:8888
+
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, resourcedetection, resource, batch]
+          exporters: [otlp]
+
+        metrics:
+          receivers: [otlp]
+          processors: [memory_limiter, resourcedetection, resource, batch]
+          exporters: [otlp]
+
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, resourcedetection, resource, batch]
+          exporters: [otlp]

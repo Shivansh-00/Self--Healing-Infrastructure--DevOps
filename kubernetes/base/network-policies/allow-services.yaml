@@ -1,0 +1,74 @@
+# ==============================================================================
+# Network Policy — Allow Inter-Service Communication
+# ==============================================================================
+# Permits pods with label `app.kubernetes.io/part-of: self-healing-infra` to
+# talk to one another on their designated service ports.
+# ==============================================================================
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-inter-service
+  namespace: self-healing
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: self-healing-infra
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: self-healing
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: self-healing-infra
+      ports:
+        - protocol: TCP
+          port: 8000
+        - protocol: TCP
+          port: 8001
+        - protocol: TCP
+          port: 8002
+        - protocol: TCP
+          port: 8003
+        - protocol: TCP
+          port: 8004
+        - protocol: TCP
+          port: 8005
+  egress:
+    # Allow traffic to other services in the namespace
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: self-healing
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: self-healing-infra
+      ports:
+        - protocol: TCP
+          port: 8000
+        - protocol: TCP
+          port: 8001
+        - protocol: TCP
+          port: 8002
+        - protocol: TCP
+          port: 8003
+        - protocol: TCP
+          port: 8004
+        - protocol: TCP
+          port: 8005
+    # Allow traffic to Kafka (9092), PostgreSQL (5432), Redis (6379)
+    - ports:
+        - protocol: TCP
+          port: 9092
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6379
+    # Allow HTTPS outbound (AWS APIs, external webhooks)
+    - ports:
+        - protocol: TCP
+          port: 443

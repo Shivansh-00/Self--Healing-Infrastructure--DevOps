@@ -1,0 +1,41 @@
+# ==============================================================================
+# Kustomize Base — Self-Healing Infrastructure
+# ==============================================================================
+# Common resources applied to every environment.
+# Environment-specific patches live in overlays/{dev,staging,prod}.
+# ==============================================================================
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  # Namespaces
+  - namespaces/self-healing.yaml
+  - namespaces/monitoring.yaml
+  - namespaces/logging.yaml
+  - namespaces/ml-platform.yaml
+
+  # RBAC
+  - rbac/service-accounts.yaml
+  - rbac/roles.yaml
+  - rbac/cluster-roles.yaml
+
+  # Chaos Engineering
+  - chaos/namespace.yaml
+
+  # CRDs
+  - crds/healingpolicy-crd.yaml
+
+  # Network Policies
+  - network-policies/default-deny.yaml
+  - network-policies/allow-services.yaml
+  - network-policies/allow-monitoring.yaml
+  - network-policies/allow-dns.yaml
+
+  # MLflow Tracking Server & ML Training
+  - mlflow/mlflow.yaml
+  - mlflow/training-jobs.yaml
+
+commonLabels:
+  app.kubernetes.io/part-of: self-healing-infra
+  app.kubernetes.io/managed-by: kustomize

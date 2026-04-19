@@ -1,0 +1,317 @@
+# =============================================================================
+# PrometheusRule — Infrastructure Alerts
+# Covers: Node health, Pod health, PVC, Kubernetes components
+# =============================================================================
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: infrastructure-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: self-healing-infra
+    release: self-healing-monitoring
+    prometheus: self-healing
+    role: alert-rules
+spec:
+  groups:
+    # =========================================================================
+    # Node-Level Alerts
+    # =========================================================================
+    - name: node.alerts
+      interval: 30s
+      rules:
+        - alert: NodeHighCpuUsage
+          expr: |
+            (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) * 100 > 85
+          for: 10m
+          labels:
+            severity: warning
+            team: infrastructure
+            category: capacity
+          annotations:
+            summary: "High CPU usage on {{ $labels.instance }}"
+            description: "Node {{ $labels.instance }} CPU usage is {{ printf \"%.1f\" $value }}% for more than 10 minutes."
+            runbook_url: "https://docs.self-healing-infra.io/runbooks/node-high-cpu"
+            dashboard_url: "https://grafana.self-healing-infra.io/d/node-exporter/node-overview?var-instance={{ $labels.instance }}"
+
+        - alert: NodeCriticalCpuUsage
+          expr: |
+            (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) * 100 > 95
+          for: 5m
+          labels:
+            severity: critical
+            team: infrastructure
+            category: capacity
+          annotations:
+            summary: "Critical CPU usage on {{ $labels.instance }}"
+            description: "Node {{ $labels.instance }} CPU usage is {{ printf \"%.1f\" $value }}% for more than 5 minutes. Immediate action required."
+            runbook_url: "https://docs.self-healing-infra.io/runbooks/node-high-cpu"
+
+        - alert: NodeHighMemoryUsage
+          expr: |
+            (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 85
+          for: 10m
+          labels:
+            severity: warning
+            team: infrastructure
+            category: capacity
+          annotations:
+            summary: "High memory usage on {{ $labels.instance }}"
+            description: "Node {{ $labels.instance }} memory usage is {{ printf \"%.1f\" $value }}%."
+            runbook_url: "https://docs.self-healing-infra.io/runbooks/node-high-memory"
+
+        - alert: NodeCriticalMemoryUsage
+          expr: |
+            (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 95
+          for: 5m
+          labels:
+            severity: critical
+            team: infrastructure
+            category: capacity
+          annotations:
+            summary: "Critical memory usage on {{ $labels.instance }}"
+            description: "Node {{ $labels.instance }} memory usage is {{ printf \"%.1f\" $value }}%. OOM kills imminent."
+            runbook_url: "https://docs.self-healing-infra.io/runbooks/node-high-memory"
+
+        - alert: NodeDiskSpaceLow
+          expr: |
+            (1 - (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"})) * 100 > 85
+          for: 15m
+          labels:
+            severity: warning
+            team: infrastructure
+            category: capacity
+          annotations:
+            summary: "Low disk space on {{ $labels.instance }}:{{ $labels.mountpoint }}"
+            description: "Disk usage on {{ $labels.instance }} mountpoint {{ $labels.mountpoint }} is {{ printf \"%.1f\" $value }}%."
+            runbook_url: "https://docs.self-healing-infra.io/runbooks/node-disk-space"
+
+        - alert: NodeDiskSpaceCritical
+          expr: |
+            (1 - (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"})) * 100 > 95
+          for: 5m
+          labels:
+            severity: critical
+            team: infrastructure
+            category: capacity
+          annotations:
+            summary: "Critical disk space on {{ $labels.instance }}:{{ $labels.mountpoint }}"
+            description: "Disk usage on {{ $labels.instance }} mountpoint {{ $labels.mountpoint }} is {{ printf \"%.1f\" $value }}%."
+
+        - alert: NodeDiskWillFillIn24Hours
+          expr: |
+            predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"}[6h], 24*3600) < 0
+          for: 30m
+          labels:
+            severity: warning
+            team: infrastructure
+            category: capacity
+          annotations:
+            summary: "Disk on {{ $labels.instance }}:{{ $labels.mountpoint }} predicted to fill within 24h"
+            description: "Based on the current growth rate, disk will be full within 24 hours."
+
+        - alert: NodeNotReady
+          expr: |
+            kube_node_status_condition{condition="Ready",status="true"} == 0
+          for: 5m
+          labels:
+            severity: critical
+            team: infrastructure
+            category: availability
+          annotations:
+            summary: "Node {{ $labels.node }} is not ready"
+            description: "Node {{ $labels.node }} has been in NotReady state for more than 5 minutes."
+            runbook_url: "https://docs.self-healing-infra.io/runbooks/node-not-ready"
+
+        - alert: NodeUnschedulable
+          expr: |
+            kube_node_spec_unschedulable == 1
+          for: 5m
+          labels:
+            severity: warning
+            team: infrastructure
+            category: availability
+          annotations:
+            summary: "Node {{ $labels.node }} is unschedulable"
+            description: "Node {{ $labels.node }} has been marked unschedulable (cordoned)."
+
+        - alert: NodeClockSkew
+          expr: |
+            abs(node_timex_offset_seconds) > 0.05
+          for: 10m
+          labels:
+            severity: warning
+            team: infrastructure
+            category: reliability
+          annotations:
+            summary: "Clock skew detected on {{ $labels.instance }}"
+            description: "Clock on {{ $labels.instance }} is out of sync by {{ printf \"%.3f\" $value }}s."
+
+    # =========================================================================
+    # Pod-Level Alerts
+    # =========================================================================
+    - name: pod.alerts
+      interval: 30s
+      rules:
+        - alert: PodCrashLooping
+          expr: |
+            rate(kube_pod_container_status_restarts_total{namespace="self-healing"}[15m]) * 60 * 15 > 3
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+            category: availability
+          annotations:
+            summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} is crash looping"
+            description: "Container {{ $labels.container }} in pod {{ $labels.pod }} restarted {{ printf \"%.0f\" $value }} times in the last 15 minutes."
+            runbook_url: "https://docs.self-healing-infra.io/runbooks/pod-crash-loop"
+
+        - alert: PodNotReady
+          expr: |
+            kube_pod_status_ready{namespace="self-healing", condition="true"} == 0
+          for: 10m
+          labels:
+            severity: warning
+            team: platform
+            category: availability
+          annotations:
+            summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} not ready"
+            description: "Pod {{ $labels.pod }} in namespace {{ $labels.namespace }} has been in a non-ready state for more than 10 minutes."
+
+        - alert: PodOOMKilled
+          expr: |
+            kube_pod_container_status_last_terminated_reason{namespace="self-healing", reason="OOMKilled"} == 1
+          for: 0m
+          labels:
+            severity: critical
+            team: platform
+            category: capacity
+          annotations:
+            summary: "Container OOM killed: {{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }}"
+            description: "Container {{ $labels.container }} in pod {{ $labels.pod }} was OOM killed. Consider increasing memory limits."
+            runbook_url: "https://docs.self-healing-infra.io/runbooks/pod-oom-killed"
+
+        - alert: PodHighCpuThrottling
+          expr: |
+            rate(container_cpu_cfs_throttled_periods_total{namespace="self-healing"}[5m])
+            /
+            rate(container_cpu_cfs_periods_total{namespace="self-healing"}[5m]) > 0.5
+          for: 15m
+          labels:
+            severity: warning
+            team: platform
+            category: performance
+          annotations:
+            summary: "High CPU throttling in {{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }}"
+            description: "Container {{ $labels.container }} is being throttled {{ printf \"%.0f\" $value }}% of the time."
+
+        - alert: ContainerHighMemoryUsage
+          expr: |
+            container_memory_working_set_bytes{namespace="self-healing"}
+            /
+            container_spec_memory_limit_bytes{namespace="self-healing"} > 0.9
+          for: 10m
+          labels:
+            severity: warning
+            team: platform
+            category: capacity
+          annotations:
+            summary: "Container memory near limit: {{ $labels.pod }}/{{ $labels.container }}"
+            description: "Container {{ $labels.container }} in {{ $labels.pod }} is using {{ printf \"%.0f\" (mul $value 100) }}% of its memory limit."
+
+    # =========================================================================
+    # PVC & Storage Alerts
+    # =========================================================================
+    - name: storage.alerts
+      interval: 60s
+      rules:
+        - alert: PersistentVolumeClaimNearFull
+          expr: |
+            kubelet_volume_stats_used_bytes{namespace=~"self-healing|monitoring|logging"}
+            /
+            kubelet_volume_stats_capacity_bytes{namespace=~"self-healing|monitoring|logging"} > 0.85
+          for: 15m
+          labels:
+            severity: warning
+            team: infrastructure
+            category: capacity
+          annotations:
+            summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} is {{ printf \"%.0f\" (mul $value 100) }}% full"
+            description: "PVC will need expansion soon."
+
+        - alert: PersistentVolumeClaimCriticallyFull
+          expr: |
+            kubelet_volume_stats_used_bytes{namespace=~"self-healing|monitoring|logging"}
+            /
+            kubelet_volume_stats_capacity_bytes{namespace=~"self-healing|monitoring|logging"} > 0.95
+          for: 5m
+          labels:
+            severity: critical
+            team: infrastructure
+            category: capacity
+          annotations:
+            summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} critically full at {{ printf \"%.0f\" (mul $value 100) }}%"
+
+    # =========================================================================
+    # Kubernetes Component Alerts
+    # =========================================================================
+    - name: kubernetes.components
+      interval: 60s
+      rules:
+        - alert: KubeAPIServerDown
+          expr: |
+            absent(up{job="apiserver"} == 1)
+          for: 5m
+          labels:
+            severity: critical
+            team: infrastructure
+            category: availability
+          annotations:
+            summary: "Kubernetes API server is unreachable"
+            description: "Prometheus is unable to scrape the API server for more than 5 minutes."
+
+        - alert: KubeControllerManagerDown
+          expr: |
+            absent(up{job="kube-controller-manager"} == 1)
+          for: 5m
+          labels:
+            severity: critical
+            team: infrastructure
+            category: availability
+          annotations:
+            summary: "Kubernetes controller manager is unreachable"
+
+        - alert: KubeSchedulerDown
+          expr: |
+            absent(up{job="kube-scheduler"} == 1)
+          for: 5m
+          labels:
+            severity: critical
+            team: infrastructure
+            category: availability
+          annotations:
+            summary: "Kubernetes scheduler is unreachable"
+
+        - alert: CoreDNSDown
+          expr: |
+            absent(up{job="coredns"} == 1)
+          for: 5m
+          labels:
+            severity: critical
+            team: infrastructure
+            category: availability
+          annotations:
+            summary: "CoreDNS is unreachable"
+            description: "DNS resolution will be affected across the cluster."
+
+        - alert: EtcdHighCommitDuration
+          expr: |
+            histogram_quantile(0.99, rate(etcd_disk_backend_commit_duration_seconds_bucket[5m])) > 0.25
+          for: 10m
+          labels:
+            severity: warning
+            team: infrastructure
+            category: performance
+          annotations:
+            summary: "etcd high commit duration"
+            description: "etcd p99 commit duration is {{ printf \"%.3f\" $value }}s, indicating disk I/O pressure."

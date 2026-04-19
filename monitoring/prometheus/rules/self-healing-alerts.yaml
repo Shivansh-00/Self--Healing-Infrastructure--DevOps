@@ -1,0 +1,241 @@
+# =============================================================================
+# PrometheusRule — Self-Healing System Alerts
+# Covers: Healing loop health, safety guardrails, end-to-end pipeline
+# =============================================================================
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: self-healing-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: self-healing-infra
+    release: self-healing-monitoring
+    prometheus: self-healing
+    role: alert-rules
+spec:
+  groups:
+    # =========================================================================
+    # End-to-End Healing Pipeline
+    # =========================================================================
+    - name: self-healing.pipeline
+      interval: 30s
+      rules:
+        - alert: HealingPipelineEndToEndLatencyHigh
+          expr: |
+            histogram_quantile(0.99,
+              sum(rate(healing_pipeline_e2e_duration_seconds_bucket[5m])) by (le)
+            ) > 120
+          for: 10m
+          labels:
+            severity: critical
+            team: platform
+            category: self-healing
+          annotations:
+            summary: "End-to-end healing pipeline P99 exceeds 120s"
+            description: "From anomaly detection to healing completion, the P99 latency is {{ printf \"%.1f\" $value }}s."
+
+        - alert: HealingPipelineStalled
+          expr: |
+            rate(healing_actions_total[15m]) == 0
+              and
+            rate(anomaly_detections_total[15m]) > 0
+          for: 15m
+          labels:
+            severity: critical
+            team: platform
+            category: self-healing
+          annotations:
+            summary: "Healing pipeline stalled — anomalies detected but no actions taken"
+            description: "Anomalies are being detected but no healing actions are executing. Check controller connectivity and policy configuration."
+
+        - alert: HealingPipelineNoAnomaliesDetected
+          expr: |
+            rate(anomaly_detections_total[1h]) == 0
+              and
+            rate(metrics_collector_ingestion_total[1h]) > 0
+          for: 2h
+          labels:
+            severity: warning
+            team: ml
+            category: self-healing
+          annotations:
+            summary: "No anomalies detected in 2 hours despite active metric ingestion"
+            description: "This may indicate model drift or misconfigured thresholds."
+
+    # =========================================================================
+    # Healing Safety Guardrails
+    # =========================================================================
+    - name: self-healing.safety
+      interval: 30s
+      rules:
+        - alert: HealingActionRateTooHigh
+          expr: |
+            sum(rate(healing_actions_total[5m])) * 300 > 50
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+            category: self-healing-safety
+          annotations:
+            summary: "Healing action rate abnormally high: {{ printf \"%.0f\" $value }} actions in 5 minutes"
+            description: "More than 50 healing actions in 5 minutes suggests a feedback loop. Manual intervention required."
+            runbook_url: "https://docs.self-healing-infra.io/runbooks/healing-rate-limit"
+
+        - alert: HealingCascadeDetected
+          expr: |
+            count(
+              count by (target_service) (
+                rate(healing_actions_total[5m]) > 0
+              )
+            ) > 3
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+            category: self-healing-safety
+          annotations:
+            summary: "Healing cascade detected — {{ $value }} services under simultaneous healing"
+            description: "Multiple services are being healed simultaneously, indicating a potential cascading failure."
+
+        - alert: HealingCircuitBreakerTripsHigh
+          expr: |
+            sum(rate(healing_circuit_breaker_trips_total[1h])) > 5
+          for: 0m
+          labels:
+            severity: critical
+            team: platform
+            category: self-healing-safety
+          annotations:
+            summary: "{{ printf \"%.0f\" $value }} circuit breaker trips in the last hour"
+            description: "Multiple circuit breakers have tripped, indicating systemic healing failures."
+
+        - alert: HealingDryRunMismatch
+          expr: |
+            (
+              sum(rate(healing_actions_total{mode="dry_run", status="would_fail"}[1h]))
+              /
+              sum(rate(healing_actions_total{mode="dry_run"}[1h]))
+            ) * 100 > 30
+          for: 30m
+          labels:
+            severity: warning
+            team: platform
+            category: self-healing-safety
+          annotations:
+            summary: "{{ printf \"%.0f\" $value }}% of dry-run healing actions would have failed"
+            description: "High dry-run failure rate suggests policy misconfiguration."
+
+        - alert: HealingRollbackRateHigh
+          expr: |
+            (
+              sum(rate(healing_rollbacks_total[1h]))
+              /
+              sum(rate(healing_actions_total[1h]))
+            ) * 100 > 10
+          for: 1h
+          labels:
+            severity: warning
+            team: platform
+            category: self-healing-safety
+          annotations:
+            summary: "{{ printf \"%.1f\" $value }}% of healing actions required rollback"
+            description: "Healing actions are being rolled back frequently, indicating ineffective remediation."
+
+    # =========================================================================
+    # Model & ML Health
+    # =========================================================================
+    - name: self-healing.ml
+      interval: 60s
+      rules:
+        - alert: ModelPredictionDrift
+          expr: |
+            abs(
+              avg_over_time(anomaly_model_prediction_score[1h])
+              -
+              avg_over_time(anomaly_model_prediction_score[24h])
+            ) > 0.2
+          for: 2h
+          labels:
+            severity: warning
+            team: ml
+            category: ml-ops
+          annotations:
+            summary: "Anomaly model prediction distribution has drifted"
+            description: "Average prediction score shifted by {{ printf \"%.2f\" $value }} from 24h baseline."
+
+        - alert: ModelInferenceErrors
+          expr: |
+            rate(anomaly_model_inference_errors_total[5m]) > 0.1
+          for: 10m
+          labels:
+            severity: critical
+            team: ml
+            category: ml-ops
+          annotations:
+            summary: "Model inference errors: {{ printf \"%.2f\" $value }}/s"
+            description: "The anomaly detection model is producing inference errors."
+
+        - alert: ModelAccuracyBelowSLO
+          expr: |
+            anomaly_model_accuracy < 0.80
+          for: 1h
+          labels:
+            severity: critical
+            team: ml
+            category: ml-ops
+          annotations:
+            summary: "Model accuracy {{ printf \"%.1f\" (mul $value 100) }}% below 80% SLO"
+            description: "Anomaly detection model accuracy has fallen below the 80% SLO threshold. Retraining recommended."
+            runbook_url: "https://docs.self-healing-infra.io/runbooks/model-accuracy-slo"
+
+    # =========================================================================
+    # Monitoring Meta-Alerts (Watchdog)
+    # =========================================================================
+    - name: monitoring.meta
+      interval: 60s
+      rules:
+        - alert: PrometheusTargetDown
+          expr: |
+            up{namespace="self-healing"} == 0
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+            category: monitoring
+          annotations:
+            summary: "Prometheus target {{ $labels.job }}/{{ $labels.instance }} is down"
+            description: "Unable to scrape {{ $labels.job }} at {{ $labels.instance }} for 5 minutes."
+
+        - alert: PrometheusTargetScrapeSlow
+          expr: |
+            scrape_duration_seconds{namespace="self-healing"} > 10
+          for: 10m
+          labels:
+            severity: warning
+            team: platform
+            category: monitoring
+          annotations:
+            summary: "Slow scrape for {{ $labels.job }}: {{ printf \"%.1f\" $value }}s"
+
+        - alert: PrometheusRuleEvaluationSlow
+          expr: |
+            prometheus_rule_group_last_duration_seconds > 30
+          for: 10m
+          labels:
+            severity: warning
+            team: platform
+            category: monitoring
+          annotations:
+            summary: "Prometheus rule group {{ $labels.rule_group }} evaluation took {{ printf \"%.1f\" $value }}s"
+
+        - alert: AlertmanagerNotificationsFailing
+          expr: |
+            rate(alertmanager_notifications_failed_total[5m]) > 0
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+            category: monitoring
+          annotations:
+            summary: "Alertmanager failing to send notifications via {{ $labels.integration }}"
+            description: "Notifications are not being delivered. Alert pipeline is compromised."

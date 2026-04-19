@@ -1,0 +1,173 @@
+# =============================================================================
+# Grafana Dashboard ConfigMap — SLO Dashboard (Error Budgets & Burn Rates)
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-slo
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/part-of: self-healing-infra
+data:
+  slo-dashboard.json: |
+    {
+      "description": "Service Level Objectives — error budgets, burn rates, and SLO compliance",
+      "editable": true,
+      "graphTooltip": 1,
+      "id": null,
+      "links": [
+        { "title": "Service Health", "url": "/d/service-health/service-health", "type": "link" }
+      ],
+      "panels": [
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+          "id": 600,
+          "title": "🎯 SLO Status — Target: 99.95% Availability",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit", "decimals": 4,
+              "color": { "mode": "thresholds" },
+              "thresholds": { "steps": [{ "color": "red", "value": null }, { "color": "yellow", "value": 0.999 }, { "color": "green", "value": 0.9995 }] },
+              "min": 0.99, "max": 1
+            },
+            "overrides": []
+          },
+          "gridPos": { "h": 6, "w": 24, "x": 0, "y": 1 },
+          "id": 1,
+          "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "horizontal", "reduceOptions": { "calcs": ["lastNotNull"] }, "textMode": "auto" },
+          "title": "Current Availability by Service (30d)",
+          "type": "stat",
+          "targets": [{ "expr": "1 - slo:service_availability:error_budget_burn:rate30d", "legendFormat": "{{ service }}" }]
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 7 },
+          "id": 601,
+          "title": "💰 Error Budget Remaining",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit", "decimals": 1,
+              "color": { "mode": "thresholds" },
+              "thresholds": { "steps": [{ "color": "red", "value": null }, { "color": "orange", "value": 0.25 }, { "color": "yellow", "value": 0.50 }, { "color": "green", "value": 0.75 }] },
+              "min": 0, "max": 1
+            }
+          },
+          "gridPos": { "h": 6, "w": 24, "x": 0, "y": 8 },
+          "id": 2,
+          "options": { "displayMode": "gradient", "minVizHeight": 10, "minVizWidth": 0, "orientation": "horizontal", "reduceOptions": { "calcs": ["lastNotNull"] }, "showUnfilled": true, "valueMode": "text" },
+          "title": "Error Budget Remaining by Service (30d window)",
+          "type": "bargauge",
+          "targets": [{ "expr": "clamp_min(slo:service_availability:error_budget_remaining, 0)", "legendFormat": "{{ service }}" }]
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 14 },
+          "id": 602,
+          "title": "🔥 Burn Rate Analysis",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2, "fillOpacity": 10, "thresholdsStyle": { "mode": "line+area" } }, "thresholds": { "steps": [{ "color": "transparent", "value": null }, { "color": "red", "value": 14.4 }] } } },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 15 },
+          "id": 3,
+          "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"] }, "tooltip": { "mode": "multi" } },
+          "title": "1h Burn Rate (Page threshold: 14.4x)",
+          "type": "timeseries",
+          "targets": [{ "expr": "slo:service_availability:error_budget_burn:rate1h / 0.0005", "legendFormat": "{{ service }}" }]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2, "fillOpacity": 10, "thresholdsStyle": { "mode": "line+area" } }, "thresholds": { "steps": [{ "color": "transparent", "value": null }, { "color": "orange", "value": 6 }] } } },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 15 },
+          "id": 4,
+          "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"] }, "tooltip": { "mode": "multi" } },
+          "title": "6h Burn Rate (Ticket threshold: 6x)",
+          "type": "timeseries",
+          "targets": [{ "expr": "slo:service_availability:error_budget_burn:rate6h / 0.0005", "legendFormat": "{{ service }}" }]
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 23 },
+          "id": 603,
+          "title": "📈 Error Budget Over Time",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 1, "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2, "fillOpacity": 10, "thresholdsStyle": { "mode": "line+area" } }, "thresholds": { "steps": [{ "color": "transparent", "value": null }, { "color": "red", "value": 0 }] } } },
+          "gridPos": { "h": 8, "w": 24, "x": 0, "y": 24 },
+          "id": 5,
+          "options": { "legend": { "displayMode": "table", "placement": "right", "calcs": ["lastNotNull", "min"] }, "tooltip": { "mode": "multi" } },
+          "title": "Error Budget Remaining Over Time",
+          "type": "timeseries",
+          "targets": [{ "expr": "slo:service_availability:error_budget_remaining", "legendFormat": "{{ service }}" }]
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 32 },
+          "id": 604,
+          "title": "📋 SLO Summary Table",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": { "color": { "mode": "thresholds" } },
+            "overrides": [
+              { "matcher": { "id": "byName", "options": "Availability (30d)" }, "properties": [{ "id": "unit", "value": "percentunit" }, { "id": "decimals", "value": 4 }, { "id": "thresholds", "value": { "steps": [{ "color": "red", "value": null }, { "color": "yellow", "value": 0.999 }, { "color": "green", "value": 0.9995 }] } }] },
+              { "matcher": { "id": "byName", "options": "Error Rate (5m)" }, "properties": [{ "id": "unit", "value": "percentunit" }, { "id": "decimals", "value": 4 }, { "id": "thresholds", "value": { "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 0.001 }, { "color": "red", "value": 0.005 }] } }] },
+              { "matcher": { "id": "byName", "options": "P99 Latency" }, "properties": [{ "id": "unit", "value": "s" }, { "id": "thresholds", "value": { "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 0.5 }, { "color": "red", "value": 2 }] } }] },
+              { "matcher": { "id": "byName", "options": "Budget Remaining" }, "properties": [{ "id": "unit", "value": "percentunit" }, { "id": "thresholds", "value": { "steps": [{ "color": "red", "value": null }, { "color": "orange", "value": 0.25 }, { "color": "green", "value": 0.5 }] } }] },
+              { "matcher": { "id": "byName", "options": "1h Burn Rate" }, "properties": [{ "id": "thresholds", "value": { "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 14.4 }] } }] }
+            ]
+          },
+          "gridPos": { "h": 8, "w": 24, "x": 0, "y": 33 },
+          "id": 6,
+          "options": { "showHeader": true, "sortBy": [{ "displayName": "Budget Remaining", "desc": false }] },
+          "title": "SLO Summary (All Services)",
+          "type": "table",
+          "targets": [
+            { "expr": "1 - slo:service_availability:error_budget_burn:rate30d", "legendFormat": "", "format": "table", "instant": true, "refId": "A" },
+            { "expr": "service:http_error_ratio:rate5m", "legendFormat": "", "format": "table", "instant": true, "refId": "B" },
+            { "expr": "service:http_request_duration_seconds:p99", "legendFormat": "", "format": "table", "instant": true, "refId": "C" },
+            { "expr": "slo:service_availability:error_budget_remaining", "legendFormat": "", "format": "table", "instant": true, "refId": "D" },
+            { "expr": "slo:service_availability:error_budget_burn:rate1h / 0.0005", "legendFormat": "", "format": "table", "instant": true, "refId": "E" }
+          ],
+          "transformations": [
+            { "id": "merge", "options": {} },
+            { "id": "organize", "options": { "renameByName": { "service": "Service", "Value #A": "Availability (30d)", "Value #B": "Error Rate (5m)", "Value #C": "P99 Latency", "Value #D": "Budget Remaining", "Value #E": "1h Burn Rate" }, "excludeByName": { "Time": true } } }
+          ]
+        }
+      ],
+      "refresh": "1m",
+      "schemaVersion": 39,
+      "tags": ["slo", "error-budget", "reliability"],
+      "templating": {
+        "list": [
+          {
+            "current": { "selected": false, "text": "Prometheus", "value": "prometheus" },
+            "hide": 0,
+            "name": "datasource",
+            "options": [],
+            "query": "prometheus",
+            "type": "datasource"
+          }
+        ]
+      },
+      "time": { "from": "now-7d", "to": "now" },
+      "timezone": "browser",
+      "title": "SLO Dashboard",
+      "uid": "slo-dashboard",
+      "version": 1
+    }

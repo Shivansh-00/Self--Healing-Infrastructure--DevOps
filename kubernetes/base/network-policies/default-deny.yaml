@@ -1,0 +1,17 @@
+# ==============================================================================
+# Network Policy — Default Deny All
+# ==============================================================================
+# Zero-trust baseline: deny all ingress and egress traffic in the self-healing
+# namespace.  Subsequent policies whitelist only what is needed.
+# ==============================================================================
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: self-healing
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

@@ -1,0 +1,107 @@
+# =============================================================================
+# Kibana — Helm Values & Saved Objects for Log Exploration
+# Chart: elastic/kibana
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kibana-helm-values
+  namespace: logging
+  labels:
+    app.kubernetes.io/part-of: self-healing-infra
+data:
+  values.yaml: |
+    image: "docker.elastic.co/kibana/kibana"
+    imageTag: "8.13.0"
+
+    replicas: 2
+
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        cpu: "1"
+        memory: 2Gi
+
+    elasticsearchHosts: "https://elasticsearch-master:9200"
+
+    kibanaConfig:
+      kibana.yml: |
+        server.name: kibana
+        server.host: "0.0.0.0"
+        server.basePath: "/kibana"
+        server.rewriteBasePath: true
+
+        # Elasticsearch connection
+        elasticsearch.hosts: ["https://elasticsearch-master:9200"]
+        elasticsearch.ssl.verificationMode: certificate
+        elasticsearch.requestTimeout: 60000
+
+        # Logging
+        logging.root.level: warn
+        logging.appenders.default:
+          type: console
+          layout:
+            type: json
+
+        # Telemetry
+        telemetry.enabled: false
+        newsfeed.enabled: false
+
+        # Saved objects
+        xpack.encryptedSavedObjects.encryptionKey: "${KIBANA_ENCRYPTION_KEY}"
+
+        # Monitoring
+        monitoring.ui.enabled: true
+
+    nodeSelector:
+      node-role: logging
+
+    tolerations:
+      - key: dedicated
+        value: logging
+        effect: NoSchedule
+
+    service:
+      type: ClusterIP
+      port: 5601
+
+    ingress:
+      enabled: true
+      className: nginx
+      annotations:
+        cert-manager.io/cluster-issuer: letsencrypt-prod
+        nginx.ingress.kubernetes.io/auth-type: basic
+        nginx.ingress.kubernetes.io/auth-secret: kibana-basic-auth
+      hosts:
+        - host: kibana.self-healing.internal
+          paths:
+            - path: /kibana
+              pathType: Prefix
+      tls:
+        - secretName: kibana-tls
+          hosts:
+            - kibana.self-healing.internal
+
+---
+# =============================================================================
+# Kibana — Saved Objects (Data Views, Saved Searches, Dashboards)
+# Imported via Kibana Saved Objects API during setup
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kibana-saved-objects
+  namespace: logging
+  labels:
+    app.kubernetes.io/part-of: self-healing-infra
+data:
+  saved-objects.ndjson: |
+    {"id":"self-healing-logs-view","type":"index-pattern","attributes":{"title":"self-healing-*","timeFieldName":"@timestamp","fields":"[]","fieldFormatMap":"{\"status_code\":{\"id\":\"color\",\"params\":{\"colors\":[{\"range\":\"200:299\",\"text\":\"#00A300\"},{\"range\":\"400:499\",\"text\":\"#FFAE00\"},{\"range\":\"500:599\",\"text\":\"#E7000B\"}]}},\"response_time_ms\":{\"id\":\"number\",\"params\":{\"pattern\":\"0.00\",\"suffix\":\"ms\"}},\"confidence\":{\"id\":\"percent\",\"params\":{\"pattern\":\"0.0%\"}},\"duration_ms\":{\"id\":\"number\",\"params\":{\"pattern\":\"0\",\"suffix\":\"ms\"}}}"},"references":[]}
+    {"id":"system-logs-view","type":"index-pattern","attributes":{"title":"self-healing-system-*","timeFieldName":"@timestamp","fields":"[]"},"references":[]}
+    {"id":"healing-audit-view","type":"index-pattern","attributes":{"title":"healing-audit-*","timeFieldName":"@timestamp","fields":"[]"},"references":[]}
+    {"id":"search-errors","type":"search","attributes":{"title":"[Self-Healing] Error Logs","description":"All ERROR and CRITICAL level logs across services","kibanaSavedObjectMeta":{"searchSourceJSON":"{\"index\":\"self-healing-logs-view\",\"query\":{\"query\":\"level: ERROR OR level: CRITICAL\",\"language\":\"kuery\"},\"filter\":[],\"sort\":[[\"@timestamp\",\"desc\"]]}"},"columns":["@timestamp","service","level","message","pod"],"sort":[["@timestamp","desc"]]},"references":[{"id":"self-healing-logs-view","name":"kibanaSavedObjectMeta.searchSourceJSON.index","type":"index-pattern"}]}
+    {"id":"search-healing-actions","type":"search","attributes":{"title":"[Self-Healing] Healing Actions","description":"All healing action events with status and duration","kibanaSavedObjectMeta":{"searchSourceJSON":"{\"index\":\"healing-audit-view\",\"query\":{\"query\":\"\",\"language\":\"kuery\"},\"filter\":[],\"sort\":[[\"@timestamp\",\"desc\"]]}"},"columns":["@timestamp","action_type","target_service","action_status","execution_duration_ms","anomaly_type","rollback_performed"],"sort":[["@timestamp","desc"]]},"references":[{"id":"healing-audit-view","name":"kibanaSavedObjectMeta.searchSourceJSON.index","type":"index-pattern"}]}
+    {"id":"search-anomalies","type":"search","attributes":{"title":"[Self-Healing] Anomaly Detections","description":"Anomaly detection events with confidence scores","kibanaSavedObjectMeta":{"searchSourceJSON":"{\"index\":\"self-healing-logs-view\",\"query\":{\"query\":\"anomaly_type: * AND confidence: *\",\"language\":\"kuery\"},\"filter\":[],\"sort\":[[\"@timestamp\",\"desc\"]]}"},"columns":["@timestamp","service","anomaly_type","confidence","target_service","metric_name"],"sort":[["@timestamp","desc"]]},"references":[{"id":"self-healing-logs-view","name":"kibanaSavedObjectMeta.searchSourceJSON.index","type":"index-pattern"}]}
+    {"id":"search-high-latency","type":"search","attributes":{"title":"[Self-Healing] High Latency Requests","description":"API Gateway requests exceeding 1000ms response time","kibanaSavedObjectMeta":{"searchSourceJSON":"{\"index\":\"self-healing-logs-view\",\"query\":{\"query\":\"service: api-gateway AND response_time_ms > 1000\",\"language\":\"kuery\"},\"filter\":[],\"sort\":[[\"response_time_ms\",\"desc\"]]}"},"columns":["@timestamp","method","path","status_code","response_time_ms","client_ip"],"sort":[["response_time_ms","desc"]]},"references":[{"id":"self-healing-logs-view","name":"kibanaSavedObjectMeta.searchSourceJSON.index","type":"index-pattern"}]}

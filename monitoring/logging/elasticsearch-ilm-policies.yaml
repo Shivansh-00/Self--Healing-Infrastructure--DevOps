@@ -1,0 +1,179 @@
+# =============================================================================
+# Elasticsearch — Index Lifecycle Management (ILM) Policies
+# Applied via Elasticsearch API during setup
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: elasticsearch-ilm-policies
+  namespace: logging
+  labels:
+    app.kubernetes.io/part-of: self-healing-infra
+    app.kubernetes.io/component: logging
+data:
+  # -------------------------------------------------------------------------
+  # ILM Policy: Self-Healing Application Logs
+  # Hot → Warm → Cold → Delete lifecycle
+  # -------------------------------------------------------------------------
+  self-healing-logs-policy.json: |
+    {
+      "policy": {
+        "phases": {
+          "hot": {
+            "min_age": "0ms",
+            "actions": {
+              "rollover": {
+                "max_age": "1d",
+                "max_primary_shard_size": "25gb",
+                "max_docs": 50000000
+              },
+              "set_priority": {
+                "priority": 100
+              },
+              "forcemerge": {
+                "max_num_segments": 1
+              }
+            }
+          },
+          "warm": {
+            "min_age": "3d",
+            "actions": {
+              "shrink": {
+                "number_of_shards": 1
+              },
+              "forcemerge": {
+                "max_num_segments": 1
+              },
+              "set_priority": {
+                "priority": 50
+              },
+              "allocate": {
+                "number_of_replicas": 1,
+                "require": {
+                  "data": "warm"
+                }
+              },
+              "readonly": {}
+            }
+          },
+          "cold": {
+            "min_age": "14d",
+            "actions": {
+              "set_priority": {
+                "priority": 0
+              },
+              "allocate": {
+                "number_of_replicas": 0,
+                "require": {
+                  "data": "cold"
+                }
+              },
+              "freeze": {}
+            }
+          },
+          "delete": {
+            "min_age": "30d",
+            "actions": {
+              "delete": {}
+            }
+          }
+        }
+      }
+    }
+
+  # -------------------------------------------------------------------------
+  # ILM Policy: System/Infrastructure Logs (shorter retention)
+  # -------------------------------------------------------------------------
+  system-logs-policy.json: |
+    {
+      "policy": {
+        "phases": {
+          "hot": {
+            "min_age": "0ms",
+            "actions": {
+              "rollover": {
+                "max_age": "1d",
+                "max_primary_shard_size": "25gb"
+              },
+              "set_priority": {
+                "priority": 100
+              }
+            }
+          },
+          "warm": {
+            "min_age": "2d",
+            "actions": {
+              "shrink": {
+                "number_of_shards": 1
+              },
+              "forcemerge": {
+                "max_num_segments": 1
+              },
+              "set_priority": {
+                "priority": 50
+              },
+              "readonly": {}
+            }
+          },
+          "delete": {
+            "min_age": "7d",
+            "actions": {
+              "delete": {}
+            }
+          }
+        }
+      }
+    }
+
+  # -------------------------------------------------------------------------
+  # ILM Policy: Healing Actions Audit Logs (longer retention for compliance)
+  # -------------------------------------------------------------------------
+  healing-audit-policy.json: |
+    {
+      "policy": {
+        "phases": {
+          "hot": {
+            "min_age": "0ms",
+            "actions": {
+              "rollover": {
+                "max_age": "1d",
+                "max_primary_shard_size": "10gb"
+              },
+              "set_priority": {
+                "priority": 100
+              }
+            }
+          },
+          "warm": {
+            "min_age": "7d",
+            "actions": {
+              "forcemerge": {
+                "max_num_segments": 1
+              },
+              "set_priority": {
+                "priority": 50
+              },
+              "readonly": {}
+            }
+          },
+          "cold": {
+            "min_age": "30d",
+            "actions": {
+              "set_priority": {
+                "priority": 0
+              },
+              "allocate": {
+                "number_of_replicas": 0
+              },
+              "freeze": {}
+            }
+          },
+          "delete": {
+            "min_age": "90d",
+            "actions": {
+              "delete": {}
+            }
+          }
+        }
+      }
+    }

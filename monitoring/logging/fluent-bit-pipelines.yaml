@@ -1,0 +1,182 @@
+# =============================================================================
+# Fluent Bit — Pipeline-Specific ConfigMaps for Self-Healing Services
+# Advanced parsing for structured Python logging from all 6 microservices
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fluent-bit-service-pipelines
+  namespace: logging
+  labels:
+    app.kubernetes.io/part-of: self-healing-infra
+    app.kubernetes.io/component: logging
+data:
+  # -------------------------------------------------------------------------
+  # Pipeline: API Gateway Logs
+  # Parses request/response logs, extracts HTTP method, path, status, latency
+  # -------------------------------------------------------------------------
+  api-gateway.conf: |
+    [FILTER]
+        Name          rewrite_tag
+        Match         kube.*api-gateway*
+        Rule          $log ^.*$ api-gateway.log false
+        Emitter_Name  re_emitted_api_gw
+
+    [FILTER]
+        Name          parser
+        Match         api-gateway.log
+        Key_Name      message
+        Parser        api_gateway_access
+        Reserve_Data  On
+
+    [FILTER]
+        Name          modify
+        Match         api-gateway.log
+        Add           service api-gateway
+        Add           pipeline_stage ingestion
+
+  # -------------------------------------------------------------------------
+  # Pipeline: Metrics Collector Logs
+  # Captures metric collection events, batch sizes, processing times
+  # -------------------------------------------------------------------------
+  metrics-collector.conf: |
+    [FILTER]
+        Name          rewrite_tag
+        Match         kube.*metrics-collector*
+        Rule          $log ^.*$ metrics-collector.log false
+        Emitter_Name  re_emitted_mc
+
+    [FILTER]
+        Name          modify
+        Match         metrics-collector.log
+        Add           service metrics-collector
+        Add           pipeline_stage collection
+
+  # -------------------------------------------------------------------------
+  # Pipeline: Anomaly Detector Logs
+  # Parses ML model inference logs, detection results, confidence scores
+  # -------------------------------------------------------------------------
+  anomaly-detector.conf: |
+    [FILTER]
+        Name          rewrite_tag
+        Match         kube.*anomaly-detector*
+        Rule          $log ^.*$ anomaly-detector.log false
+        Emitter_Name  re_emitted_ad
+
+    [FILTER]
+        Name          parser
+        Match         anomaly-detector.log
+        Key_Name      message
+        Parser        anomaly_detection_result
+        Reserve_Data  On
+
+    [FILTER]
+        Name          modify
+        Match         anomaly-detector.log
+        Add           service anomaly-detector
+        Add           pipeline_stage detection
+
+  # -------------------------------------------------------------------------
+  # Pipeline: Healing Controller Logs
+  # Parses healing action logs, execution results, rollback events
+  # -------------------------------------------------------------------------
+  healing-controller.conf: |
+    [FILTER]
+        Name          rewrite_tag
+        Match         kube.*healing-controller*
+        Rule          $log ^.*$ healing-controller.log false
+        Emitter_Name  re_emitted_hc
+
+    [FILTER]
+        Name          modify
+        Match         healing-controller.log
+        Add           service healing-controller
+        Add           pipeline_stage healing
+
+  # -------------------------------------------------------------------------
+  # Pipeline: Notification Service Logs
+  # Parses notification dispatch logs, delivery status, channel routing
+  # -------------------------------------------------------------------------
+  notification-service.conf: |
+    [FILTER]
+        Name          rewrite_tag
+        Match         kube.*notification-service*
+        Rule          $log ^.*$ notification-service.log false
+        Emitter_Name  re_emitted_ns
+
+    [FILTER]
+        Name          modify
+        Match         notification-service.log
+        Add           service notification-service
+        Add           pipeline_stage notification
+
+  # -------------------------------------------------------------------------
+  # Pipeline: Cost Optimizer Logs
+  # Parses cost analysis events, recommendation logs
+  # -------------------------------------------------------------------------
+  cost-optimizer.conf: |
+    [FILTER]
+        Name          rewrite_tag
+        Match         kube.*cost-optimizer*
+        Rule          $log ^.*$ cost-optimizer.log false
+        Emitter_Name  re_emitted_co
+
+    [FILTER]
+        Name          modify
+        Match         cost-optimizer.log
+        Add           service cost-optimizer
+        Add           pipeline_stage optimization
+
+  # -------------------------------------------------------------------------
+  # Service-Specific Parsers
+  # -------------------------------------------------------------------------
+  service-parsers.conf: |
+    [PARSER]
+        Name        api_gateway_access
+        Format      regex
+        Regex       ^(?<client_ip>[^ ]+) - (?<method>[A-Z]+) (?<path>[^ ]+) (?<status_code>\d{3}) (?<response_time_ms>\d+\.?\d*)ms$
+        Types       status_code:integer response_time_ms:float
+
+    [PARSER]
+        Name        anomaly_detection_result
+        Format      regex
+        Regex       ^Anomaly detected: type=(?<anomaly_type>[^ ]+) confidence=(?<confidence>\d+\.?\d*) service=(?<target_service>[^ ]+) metric=(?<metric_name>[^ ]+)$
+        Types       confidence:float
+
+    [PARSER]
+        Name        healing_action_result
+        Format      regex
+        Regex       ^Healing action: id=(?<action_id>[^ ]+) type=(?<action_type>[^ ]+) target=(?<target>[^ ]+) status=(?<action_status>[^ ]+) duration=(?<duration_ms>\d+)ms$
+        Types       duration_ms:integer
+
+    [PARSER]
+        Name        python_traceback
+        Format      regex
+        Regex       ^Traceback \(most recent call last\):$
+        # Used with multiline parser below
+
+    [PARSER]
+        Name        python_log
+        Format      regex
+        Regex       ^(?<timestamp>\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}[.,]\d{3,6})\s+(?<level>DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+\[(?<logger>[^\]]+)\]\s+(?<message>.*)$
+        Time_Key    timestamp
+        Time_Format %Y-%m-%dT%H:%M:%S.%L
+
+  # -------------------------------------------------------------------------
+  # Multiline Parsing — Python Tracebacks
+  # -------------------------------------------------------------------------
+  multiline-parsers.conf: |
+    [MULTILINE_PARSER]
+        name          python_multiline
+        type          regex
+        flush_timeout 5000
+        #
+        # Detect start of a new log entry (timestamp + level pattern)
+        rule          "start_state"  "/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}/"  "cont"
+        # Continuation: lines that start with whitespace (traceback frames)
+        rule          "cont"         "/^\s+/"                                        "cont"
+        # Continuation: "Traceback" header
+        rule          "cont"         "/^Traceback/"                                  "cont"
+        # Continuation: exception class lines
+        rule          "cont"         "/^\w+Error/"                                   "cont"
+        rule          "cont"         "/^\w+Exception/"                               "cont"

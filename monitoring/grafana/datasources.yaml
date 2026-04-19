@@ -1,0 +1,92 @@
+# =============================================================================
+# Grafana Datasources — Auto-provisioned via sidecar (label: grafana_datasource: "1")
+# Datasources: Prometheus (primary), Elasticsearch (logs), CloudWatch (AWS metrics)
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-datasources
+  namespace: monitoring
+  labels:
+    grafana_datasource: "1"
+    app.kubernetes.io/part-of: self-healing-infra
+data:
+  datasources.yaml: |
+    apiVersion: 1
+    deleteDatasources:
+      - name: Prometheus
+        orgId: 1
+      - name: Elasticsearch
+        orgId: 1
+      - name: CloudWatch
+        orgId: 1
+      - name: Alertmanager
+        orgId: 1
+
+    datasources:
+      # -----------------------------------------------------------------------
+      # Prometheus — Primary metrics store
+      # -----------------------------------------------------------------------
+      - name: Prometheus
+        type: prometheus
+        uid: prometheus
+        access: proxy
+        url: http://self-healing-monitoring-prometheus.monitoring.svc.cluster.local:9090
+        isDefault: true
+        editable: false
+        jsonData:
+          httpMethod: POST
+          timeInterval: "15s"
+          queryTimeout: "60s"
+          exemplarTraceIdDestinations:
+            - name: traceID
+              datasourceUid: tempo
+          incrementalQuerying: true
+          incrementalQueryOverlapWindow: "10m"
+        version: 1
+
+      # -----------------------------------------------------------------------
+      # Alertmanager — View silences and alert groups
+      # -----------------------------------------------------------------------
+      - name: Alertmanager
+        type: alertmanager
+        uid: alertmanager
+        access: proxy
+        url: http://self-healing-monitoring-alertmanager.monitoring.svc.cluster.local:9093
+        editable: false
+        jsonData:
+          implementation: prometheus
+        version: 1
+
+      # -----------------------------------------------------------------------
+      # Elasticsearch — Log storage (structured logs from Fluent Bit)
+      # -----------------------------------------------------------------------
+      - name: Elasticsearch
+        type: elasticsearch
+        uid: elasticsearch
+        access: proxy
+        url: http://elasticsearch-master.logging.svc.cluster.local:9200
+        editable: false
+        jsonData:
+          index: "self-healing-*"
+          timeField: "@timestamp"
+          esVersion: "8.0.0"
+          maxConcurrentShardRequests: 5
+          logMessageField: message
+          logLevelField: level
+          includeFrozen: false
+        version: 1
+
+      # -----------------------------------------------------------------------
+      # CloudWatch — AWS infrastructure metrics
+      # -----------------------------------------------------------------------
+      - name: CloudWatch
+        type: cloudwatch
+        uid: cloudwatch
+        access: proxy
+        editable: false
+        jsonData:
+          authType: default
+          defaultRegion: us-west-2
+          customMetricsNamespaces: "SelfHealingInfra"
+        version: 1

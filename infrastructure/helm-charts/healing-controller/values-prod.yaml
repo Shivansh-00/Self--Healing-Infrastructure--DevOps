@@ -1,0 +1,36 @@
+# ==============================================================================
+# healing-controller — Production Environment Overrides
+# ==============================================================================
+
+replicaCount: 2
+
+autoscaling:
+  enabled: false  # Use fixed replicas with leader election
+
+leaderElection:
+  enabled: true
+  leaseDuration: "15s"
+  renewDeadline: "10s"
+  retryPeriod: "2s"
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+env:
+  ENVIRONMENT: "production"
+  LOG_LEVEL: "WARNING"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka.self-healing.svc.cluster.local:9092"
+  POSTGRES_HOST: "postgresql.self-healing.svc.cluster.local"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "self_healing"
+  REDIS_HOST: "redis.self-healing.svc.cluster.local"
+  REDIS_PORT: "6379"
+  LEADER_ELECTION_ENABLED: "true"
+  MAX_CONCURRENT_HEALINGS: "5"
+  HEALING_TIMEOUT_SECONDS: "300"
+  DRY_RUN: "false"

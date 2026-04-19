@@ -1,0 +1,29 @@
+# ==============================================================================
+# cost-optimizer — Staging Environment Overrides
+# ==============================================================================
+
+replicaCount: 1
+
+autoscaling:
+  enabled: false
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+env:
+  ENVIRONMENT: "staging"
+  LOG_LEVEL: "INFO"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka.self-healing.svc.cluster.local:9092"
+  POSTGRES_HOST: "postgresql.self-healing.svc.cluster.local"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "self_healing"
+  REDIS_HOST: "redis.self-healing.svc.cluster.local"
+  REDIS_PORT: "6379"
+  COST_ANALYSIS_INTERVAL_HOURS: "12"
+  COST_ANOMALY_THRESHOLD_PERCENT: "25"
+  AWS_REGION: "us-east-1"

@@ -1,0 +1,114 @@
+# ==============================================================================
+# chaos-engine — Default Values
+# ==============================================================================
+
+replicaCount: 1
+
+image:
+  repository: ""
+  tag: "latest"
+  pullPolicy: IfNotPresent
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: chaos-engine
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 8006
+  targetPort: 8006
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 2
+  targetCPUUtilizationPercentage: 80
+
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+topologySpreadConstraints: []
+
+# RBAC for Chaos Mesh CRD access
+rbac:
+  create: true
+  chaosNamespace: chaos-testing
+
+env:
+  ENVIRONMENT: "production"
+  LOG_LEVEL: "INFO"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka.self-healing.svc.cluster.local:9092"
+  REDIS_HOST: "redis.self-healing.svc.cluster.local"
+  REDIS_PORT: "6379"
+  KUBE_NAMESPACE: "self-healing"
+  CHAOS_NAMESPACE: "chaos-testing"
+  KUBE_IN_CLUSTER: "true"
+  DEFAULT_EXPERIMENT_DURATION_SECONDS: "60"
+  MAX_EXPERIMENT_DURATION_SECONDS: "600"
+  COOLDOWN_BETWEEN_EXPERIMENTS_SECONDS: "120"
+  MAX_CONCURRENT_EXPERIMENTS: "3"
+  HEALING_CONTROLLER_URL: "http://healing-controller.self-healing.svc.cluster.local:8003"
+  ANOMALY_DETECTOR_URL: "http://anomaly-detector.self-healing.svc.cluster.local:8002"
+  API_GATEWAY_URL: "http://api-gateway.self-healing.svc.cluster.local:8000"
+  PROMETHEUS_URL: "http://prometheus.monitoring.svc.cluster.local:9090"
+
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: 8006
+  initialDelaySeconds: 15
+  periodSeconds: 20
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /readyz
+    port: 8006
+  initialDelaySeconds: 10
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+startupProbe:
+  httpGet:
+    path: /healthz
+    port: 8006
+  initialDelaySeconds: 5
+  periodSeconds: 5
+  failureThreshold: 30
+
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8006"
+  prometheus.io/path: "/metrics"
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL

@@ -1,0 +1,426 @@
+# =============================================================================
+# GitHub Actions — Continuous Deployment Pipeline
+# =============================================================================
+# Triggered after CI completes on main, or manually.
+# Deploys to dev → staging → production with environment gates.
+# =============================================================================
+
+name: "CD"
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    branches: [main]
+    types:
+      - completed
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        required: true
+        default: "dev"
+        type: choice
+        options:
+          - dev
+          - staging
+          - production
+      service:
+        description: "Service to deploy (all for all services)"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - api-gateway
+          - metrics-collector
+          - anomaly-detector
+          - healing-controller
+          - notification-service
+          - cost-optimizer
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  ARGOCD_SERVER: ${{ vars.ARGOCD_SERVER }}
+  HELM_VERSION: "3.14.0"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Pre-flight validation
+  # ---------------------------------------------------------------------------
+  preflight:
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    outputs:
+      environment: ${{ steps.resolve.outputs.environment }}
+      services: ${{ steps.resolve.outputs.services }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve deployment parameters
+        id: resolve
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "environment=${{ inputs.environment }}" >> "$GITHUB_OUTPUT"
+            if [[ "${{ inputs.service }}" == "all" ]]; then
+              echo 'services=["api-gateway","metrics-collector","anomaly-detector","healing-controller","notification-service","cost-optimizer"]' >> "$GITHUB_OUTPUT"
+            else
+              echo 'services=["${{ inputs.service }}"]' >> "$GITHUB_OUTPUT"
+            fi
+          else
+            # Automatic trigger — start with dev
+            echo "environment=dev" >> "$GITHUB_OUTPUT"
+            echo 'services=["api-gateway","metrics-collector","anomaly-detector","healing-controller","notification-service","cost-optimizer"]' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Validate Helm charts
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+
+          SERVICES='${{ steps.resolve.outputs.services }}'
+          ENV='${{ steps.resolve.outputs.environment }}'
+
+          for svc in $(echo "$SERVICES" | jq -r '.[]'); do
+            CHART_DIR="infrastructure/helm-charts/${svc}"
+            if [[ -d "$CHART_DIR" ]]; then
+              echo "--- Validating ${svc} ---"
+              helm lint "$CHART_DIR" -f "$CHART_DIR/values.yaml" -f "$CHART_DIR/values-${ENV}.yaml"
+              helm template "${svc}" "$CHART_DIR" -f "$CHART_DIR/values.yaml" -f "$CHART_DIR/values-${ENV}.yaml" > /dev/null
+            fi
+          done
+
+  # ---------------------------------------------------------------------------
+  # Deploy to Dev
+  # ---------------------------------------------------------------------------
+  deploy-dev:
+    needs: preflight
+    if: >
+      needs.preflight.outputs.environment == 'dev' ||
+      github.event_name == 'workflow_run'
+    runs-on: ubuntu-latest
+    environment:
+      name: dev
+      url: https://dev.self-healing.internal
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJson(needs.preflight.outputs.services) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Configure kubectl
+        run: |
+          aws eks update-kubeconfig \
+            --name self-healing-dev \
+            --region ${{ env.AWS_REGION }}
+
+      - name: Deploy ${{ matrix.service }} to dev
+        run: |
+          CHART="infrastructure/helm-charts/${{ matrix.service }}"
+          RELEASE="${{ matrix.service }}"
+          NAMESPACE="self-healing"
+
+          helm upgrade --install "$RELEASE" "$CHART" \
+            -n "$NAMESPACE" \
+            -f "$CHART/values.yaml" \
+            -f "$CHART/values-dev.yaml" \
+            --set image.tag="${{ github.sha }}" \
+            --wait \
+            --timeout 10m \
+            --atomic
+
+      - name: Verify deployment
+        run: |
+          kubectl rollout status deployment/${{ matrix.service }} \
+            -n self-healing \
+            --timeout=300s
+
+      - name: Run smoke tests
+        run: |
+          # Wait for readiness
+          kubectl wait --for=condition=available \
+            deployment/${{ matrix.service }} \
+            -n self-healing \
+            --timeout=120s
+
+          # Port-forward and health check
+          kubectl port-forward \
+            svc/${{ matrix.service }} 8080:80 \
+            -n self-healing &
+          PF_PID=$!
+          sleep 5
+
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/health || echo "000")
+          kill $PF_PID 2>/dev/null || true
+
+          if [[ "$HTTP_CODE" != "200" ]]; then
+            echo "::error::Smoke test failed for ${{ matrix.service }} (HTTP $HTTP_CODE)"
+            exit 1
+          fi
+          echo "Smoke test passed for ${{ matrix.service }}"
+
+  # ---------------------------------------------------------------------------
+  # Deploy to Staging
+  # ---------------------------------------------------------------------------
+  deploy-staging:
+    needs: [preflight, deploy-dev]
+    if: >
+      needs.preflight.outputs.environment == 'dev' ||
+      needs.preflight.outputs.environment == 'staging' ||
+      github.event_name == 'workflow_run'
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: https://staging.self-healing.internal
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJson(needs.preflight.outputs.services) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Configure kubectl
+        run: |
+          aws eks update-kubeconfig \
+            --name self-healing-staging \
+            --region ${{ env.AWS_REGION }}
+
+      - name: Deploy ${{ matrix.service }} to staging
+        run: |
+          CHART="infrastructure/helm-charts/${{ matrix.service }}"
+          RELEASE="${{ matrix.service }}"
+          NAMESPACE="self-healing"
+
+          helm upgrade --install "$RELEASE" "$CHART" \
+            -n "$NAMESPACE" \
+            -f "$CHART/values.yaml" \
+            -f "$CHART/values-staging.yaml" \
+            --set image.tag="${{ github.sha }}" \
+            --wait \
+            --timeout 10m \
+            --atomic
+
+      - name: Verify deployment
+        run: |
+          kubectl rollout status deployment/${{ matrix.service }} \
+            -n self-healing \
+            --timeout=300s
+
+      - name: Run integration tests
+        run: |
+          kubectl wait --for=condition=available \
+            deployment/${{ matrix.service }} \
+            -n self-healing \
+            --timeout=120s
+
+          kubectl port-forward \
+            svc/${{ matrix.service }} 8080:80 \
+            -n self-healing &
+          PF_PID=$!
+          sleep 5
+
+          # Health check
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/health || echo "000")
+          if [[ "$HTTP_CODE" != "200" ]]; then
+            echo "::error::Integration test failed for ${{ matrix.service }} (HTTP $HTTP_CODE)"
+            kill $PF_PID 2>/dev/null || true
+            exit 1
+          fi
+
+          # Readiness check
+          READY_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/ready || echo "000")
+          kill $PF_PID 2>/dev/null || true
+
+          if [[ "$READY_CODE" != "200" ]]; then
+            echo "::warning::Readiness check returned HTTP $READY_CODE for ${{ matrix.service }}"
+          fi
+          echo "Integration tests passed for ${{ matrix.service }}"
+
+  # ---------------------------------------------------------------------------
+  # Deploy to Production (canary → full)
+  # ---------------------------------------------------------------------------
+  deploy-production:
+    needs: [preflight, deploy-staging]
+    if: >
+      needs.preflight.outputs.environment != 'staging' ||
+      github.event_name == 'workflow_run'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://self-healing.internal
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        service: ${{ fromJson(needs.preflight.outputs.services) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Configure kubectl
+        run: |
+          aws eks update-kubeconfig \
+            --name self-healing-prod \
+            --region ${{ env.AWS_REGION }}
+
+      - name: Pre-deploy snapshot
+        id: snapshot
+        run: |
+          # Capture current revision for rollback
+          REVISION=$(helm history ${{ matrix.service }} -n self-healing --max 1 -o json 2>/dev/null | jq -r '.[0].revision // "0"')
+          echo "previous_revision=${REVISION}" >> "$GITHUB_OUTPUT"
+          echo "Current revision: ${REVISION}"
+
+      - name: Deploy ${{ matrix.service }} to production
+        run: |
+          CHART="infrastructure/helm-charts/${{ matrix.service }}"
+          RELEASE="${{ matrix.service }}"
+          NAMESPACE="self-healing"
+
+          helm upgrade --install "$RELEASE" "$CHART" \
+            -n "$NAMESPACE" \
+            -f "$CHART/values.yaml" \
+            -f "$CHART/values-prod.yaml" \
+            --set image.tag="${{ github.sha }}" \
+            --wait \
+            --timeout 15m \
+            --atomic
+
+      - name: Verify deployment
+        run: |
+          kubectl rollout status deployment/${{ matrix.service }} \
+            -n self-healing \
+            --timeout=600s
+
+      - name: Production health verification
+        id: healthcheck
+        run: |
+          kubectl wait --for=condition=available \
+            deployment/${{ matrix.service }} \
+            -n self-healing \
+            --timeout=180s
+
+          kubectl port-forward \
+            svc/${{ matrix.service }} 8080:80 \
+            -n self-healing &
+          PF_PID=$!
+          sleep 5
+
+          # Multi-check health validation (3 consecutive passes)
+          PASS_COUNT=0
+          for i in 1 2 3; do
+            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/health || echo "000")
+            if [[ "$HTTP_CODE" == "200" ]]; then
+              PASS_COUNT=$((PASS_COUNT + 1))
+            fi
+            sleep 2
+          done
+
+          kill $PF_PID 2>/dev/null || true
+
+          if [[ $PASS_COUNT -lt 3 ]]; then
+            echo "::error::Production health check failed ($PASS_COUNT/3 passed)"
+            exit 1
+          fi
+          echo "Production health verification passed (3/3)"
+
+      - name: Auto-rollback on failure
+        if: failure()
+        run: |
+          PREV_REV="${{ steps.snapshot.outputs.previous_revision }}"
+          if [[ "$PREV_REV" != "0" && -n "$PREV_REV" ]]; then
+            echo "::warning::Rolling back ${{ matrix.service }} to revision ${PREV_REV}"
+            helm rollback ${{ matrix.service }} "$PREV_REV" -n self-healing --wait --timeout 10m
+          else
+            echo "::warning::No previous revision to rollback to for ${{ matrix.service }}"
+          fi
+
+  # ---------------------------------------------------------------------------
+  # Post-deploy notification
+  # ---------------------------------------------------------------------------
+  notify:
+    needs: [preflight, deploy-dev, deploy-staging, deploy-production]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deployment summary
+        run: |
+          ENV="${{ needs.preflight.outputs.environment }}"
+          echo "## Deployment Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Parameter | Value |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|-----------|-------|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Target | ${ENV} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Commit | \`${{ github.sha }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Trigger | ${{ github.event_name }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Dev | ${{ needs.deploy-dev.result || 'skipped' }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Staging | ${{ needs.deploy-staging.result || 'skipped' }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Production | ${{ needs.deploy-production.result || 'skipped' }} |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Notify Slack
+        if: vars.SLACK_WEBHOOK_URL != ''
+        run: |
+          STATUS="success"
+          if [[ "${{ needs.deploy-production.result }}" == "failure" ]] || \
+             [[ "${{ needs.deploy-staging.result }}" == "failure" ]] || \
+             [[ "${{ needs.deploy-dev.result }}" == "failure" ]]; then
+            STATUS="failure"
+          fi
+
+          COLOR="#36a64f"
+          if [[ "$STATUS" == "failure" ]]; then
+            COLOR="#dc3545"
+          fi
+
+          curl -X POST "${{ vars.SLACK_WEBHOOK_URL }}" \
+            -H "Content-Type: application/json" \
+            -d "{
+              \"attachments\": [{
+                \"color\": \"${COLOR}\",
+                \"title\": \"Deployment ${STATUS}\",
+                \"fields\": [
+                  {\"title\": \"Environment\", \"value\": \"${{ needs.preflight.outputs.environment }}\", \"short\": true},
+                  {\"title\": \"Commit\", \"value\": \"${{ github.sha }}\", \"short\": true},
+                  {\"title\": \"Dev\", \"value\": \"${{ needs.deploy-dev.result || 'skipped' }}\", \"short\": true},
+                  {\"title\": \"Staging\", \"value\": \"${{ needs.deploy-staging.result || 'skipped' }}\", \"short\": true},
+                  {\"title\": \"Production\", \"value\": \"${{ needs.deploy-production.result || 'skipped' }}\", \"short\": true}
+                ]
+              }]
+            }"

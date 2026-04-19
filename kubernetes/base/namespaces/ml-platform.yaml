@@ -1,0 +1,10 @@
+# ==============================================================================
+# Namespace: ml-platform
+# ==============================================================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ml-platform
+  labels:
+    app.kubernetes.io/part-of: self-healing-infra
+    app.kubernetes.io/component: ml
